@@ -23,12 +23,15 @@ jobs:
     steps:
       - run: |
           set -euo pipefail
-          read -r id status conclusion age < <(gh run list --workflow macos.yml --branch main --limit 1 \
-            --json databaseId,status,conclusion,createdAt \
-            -q '.[0] | "\(.databaseId) \(.status) \(.conclusion | if . == "" then "none" else . end) \(now - (.createdAt | fromdate) | floor)"')
+          read -r id status age < <(gh run list --workflow macos.yml --branch main --limit 1 \
+            --json databaseId,status,createdAt \
+            -q '.[0] | "\(.databaseId) \(.status) \(now - (.createdAt | fromdate) | floor)"')
           dmgs=$(gh api "repos/$GH_REPO/actions/runs/$id/artifacts" -q '[.artifacts[] | select(.name == "581-macOS-Release")] | length')
-          echo "Run $id: $status, $conclusion, $age seconds old, $dmgs DMG(s)"
-          if [ "$status" = completed ] && [ "$conclusion" = cancelled ] && [ "$dmgs" = 0 ] && [ "$age" -lt 86400 ]; then
+          # A dropped run is reported as a failure overall, but its jobs are "cancelled". A real failure has a failed job.
+          read -r dropped failed < <(gh run view "$id" --json jobs \
+            -q '"\([.jobs[] | select(.conclusion == "cancelled")] | length) \([.jobs[] | select(.conclusion == "failure")] | length)"')
+          echo "Run $id: $status, $age seconds old, $dropped dropped, $failed failed, $dmgs DMG(s)"
+          if [ "$status" = completed ] && [ "$dropped" -gt 0 ] && [ "$failed" = 0 ] && [ "$dmgs" = 0 ] && [ "$age" -lt 86400 ]; then
             gh run rerun "$id" --failed
-            echo "Re-running"
+            echo "Restarted the Mac build"
           fi
