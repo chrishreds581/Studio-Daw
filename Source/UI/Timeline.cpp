@@ -44,130 +44,19 @@ void TimeRuler::paint (juce::Graphics& g)
     const float x = view.toX (playhead);
     juce::Path marker;
     marker.addTriangle (x - 6, (float) getHeight() - 9, x + 6, (float) getHeight() - 9, x, (float) getHeight());
-    g.setColour (colours::accent);
+    g.setColour (colours::text);
     g.fillPath (marker);
 }
 
 //==============================================================================
-TrackRow::TrackRow (SessionController& s, juce::String trackId, const TimelineView& v, WaveformCache& w)
-    : session (s), id (std::move (trackId)), view (v), waveforms (w)
+TrackRow::TrackRow (SessionController& s, juce::String trackId, int index, const TimelineView& v, WaveformCache& w)
+    : TrackControls (s, std::move (trackId), index, juce::Slider::LinearHorizontal), view (v), waveforms (w)
 {
-    name.setEditable (false, true);
-    name.setTooltip ("Double-click to rename");
-    name.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    name.onTextChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.name = name.getText(); }); };
-
-    const auto toggle = [this] (juce::TextButton& b, juce::Colour on, const char* tip, bool TrackData::* member)
-    {
-        b.setClickingTogglesState (true);
-        b.setColour (juce::TextButton::buttonOnColourId, on);
-        b.setTooltip (tip);
-        b.onClick = [this, &b, member] { session.editTrack (id, [&] (TrackData& t) { t.*member = b.getToggleState(); }); };
-        addAndMakeVisible (b);
-    };
-
-    toggle (arm,     colours::record,  "Record arm", &TrackData::arm);
-    toggle (monitor, colours::monitor, "Input monitoring. Use headphones to avoid feedback.", &TrackData::monitor);
-    toggle (mute,    colours::mute,    "Mute", &TrackData::mute);
-    toggle (solo,    colours::solo,    "Solo", &TrackData::solo);
-
-    menu.setTooltip ("Track options");
-    menu.onClick = [this] { showMenu(); };
-
-    input.setTooltip ("Recording input");
-    input.onChange = [this]
-    {
-        const int chosen = input.getSelectedId();
-        if (chosen > 0)
-            session.editTrack (id, [=] (TrackData& t)
-            {
-                t.stereo = chosen >= 1000;
-                t.inputChannel = chosen >= 1000 ? chosen - 1000 : chosen - 1;
-            });
-    };
-
-    gain.setRange (-60.0, 10.0, 0.1);
-    gain.setSkewFactorFromMidPoint (-12.0);
-    gain.setSliderStyle (juce::Slider::LinearHorizontal);
-    gain.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
-    gain.setDoubleClickReturnValue (true, 0.0);
-    gain.setTooltip ("Track level. Double-click for 0 dB; hold Ctrl/Cmd for fine control.");
-    gain.textFromValueFunction = [] (double d) { return d <= -60.0 ? juce::String ("-inf") : juce::String (d, 1) + " dB"; };
-    gain.valueFromTextFunction = [] (const juce::String& t) { return t.contains ("inf") ? -60.0 : t.getDoubleValue(); };
-    gain.updateText();
-    gain.onValueChange = [this]
-    {
-        session.editTrack (id, [this] (TrackData& t) { t.gainDb = gain.getValue() <= -60.0 ? -100.0f : (float) gain.getValue(); });
-    };
-
-    pan.setRange (-1.0, 1.0, 0.01);
-    pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    pan.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    pan.setDoubleClickReturnValue (true, 0.0);
-    pan.setPopupDisplayEnabled (true, true, nullptr);
-    pan.textFromValueFunction = [] (double p)
-    {
-        const int percent = juce::roundToInt (std::abs (p) * 100.0);
-        return percent == 0 ? juce::String ("Centre") : juce::String (percent) + (p < 0 ? "% left" : "% right");
-    };
-    pan.setTooltip ("Pan. Double-click to centre.");
-    pan.onValueChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.pan = (float) pan.getValue(); }); };
-
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &name, &menu, &input, &gain, &pan, &meter })
-        addAndMakeVisible (c);
-}
-
-void TrackRow::refresh (const juce::StringArray& inputs, bool recording)
-{
-    const auto* t = session.getTrack (id);
-    if (t == nullptr)
-        return;
-
-    constexpr auto quiet = juce::dontSendNotification;
-
-    if (inputs != shownInputs)
-    {
-        shownInputs = inputs;
-        input.clear (quiet);
-        for (int i = 0; i < inputs.size(); ++i)
-            if (inputs[i].isNotEmpty())
-                input.addItem (inputs[i], i + 1);
-        for (int i = 0; i + 1 < inputs.size(); i += 2)
-            if (inputs[i].isNotEmpty() && inputs[i + 1].isNotEmpty())
-                input.addItem ("Stereo: " + inputs[i] + " + " + inputs[i + 1], 1000 + i);
-    }
-
-    if (! name.isBeingEdited())
-        name.setText (t->name, quiet);
-
-    input.setSelectedId (t->stereo ? 1000 + t->inputChannel : t->inputChannel + 1, quiet);
-    input.setTextWhenNothingSelected (inputs.isEmpty() ? "No input available" : "Choose an input");
-    arm.setToggleState (t->arm, quiet);
-    monitor.setToggleState (t->monitor, quiet);
-    mute.setToggleState (t->mute, quiet);
-    solo.setToggleState (t->solo, quiet);
-    gain.setValue (t->gainDb, quiet);
-    pan.setValue (t->pan, quiet);
-
-    arm.setEnabled (! recording);
-    input.setEnabled (! recording);
-    menu.setEnabled (! recording);
-    repaint();
+    name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
 }
 
 void TrackRow::tick (double playhead)
 {
-    if (auto* r = session.getRuntime (id))
-    {
-        // Show what will be recorded while armed, otherwise what is heard.
-        const auto* t = session.getTrack (id);
-        const bool showInput = t != nullptr && t->arm;
-        meter.update (showInput ? &r->inputMeter : &r->outputMeter);
-        auto& other = showInput ? r->outputMeter : r->inputMeter;
-        other.takePeak (0);
-        other.takePeak (1);
-    }
-
     if (session.getTake (id) != nullptr)
         repaint (laneBounds());
     else if (! juce::exactlyEqual (playhead, lastPlayhead))
@@ -180,7 +69,7 @@ void TrackRow::tick (double playhead)
 juce::Rectangle<float> TrackRow::clipBounds (juce::int64 start, juce::int64 length, double rate) const
 {
     const float x = view.toX ((double) start / rate);
-    return { (float) headerWidth + x, 4.0f, juce::jmax (2.0f, (float) ((double) length / rate * view.pixelsPerSecond)), (float) getHeight() - 9.0f };
+    return { (float) headerWidth + x, 2.0f, juce::jmax (2.0f, (float) ((double) length / rate * view.pixelsPerSecond)), (float) getHeight() - 5.0f };
 }
 
 void TrackRow::paint (juce::Graphics& g)
@@ -189,15 +78,18 @@ void TrackRow::paint (juce::Graphics& g)
     if (t == nullptr)
         return;
 
-    auto header = getLocalBounds().removeFromLeft (headerWidth);
-    g.setGradientFill ({ colours::panelLight.darker (0.1f), 0, 0, colours::panel, 0, (float) getHeight(), false });
+    auto header = getLocalBounds().removeFromLeft (headerWidth).withTrimmedBottom (1);
+    g.setColour (t->arm ? colours::panelLight : colours::panel);
     g.fillRect (header);
-    g.setColour (t->arm ? colours::record : colours::accent);
-    g.fillRect (header.removeFromLeft (4));
+    auto tab = header.removeFromLeft (26);
+    g.setColour (colour);
+    g.fillRect (tab);
+    g.setColour (colours::outline);
+    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    g.drawText (juce::String (number), tab, juce::Justification::centred);
 
     const auto lane = laneBounds();
-    g.reduceClipRegion (lane.getUnion (getLocalBounds().withTop (getHeight() - 1)));
-    g.setColour (colours::background);
+    g.setColour (number % 2 == 0 ? colours::laneAlt : colours::lane);
     g.fillRect (lane);
 
     const double step = gridStep (view.pixelsPerSecond);
@@ -219,10 +111,18 @@ void TrackRow::paint (juce::Graphics& g)
 
             const auto file = session.getAudioFolder().getChildFile (c.file);
             const bool missing = session.getMissingFiles().contains (c.file);
-            g.setColour (missing ? juce::Colour (0xff5a3436) : colours::clip.withMultipliedAlpha (t->mute ? 0.4f : 1.0f));
-            g.fillRoundedRectangle (r, 4.0f);
+            const auto base = missing ? juce::Colour (0xff6a3a3d) : t->mute ? colour.withMultipliedSaturation (0.15f).darker (0.5f) : colour;
+            const bool selected = i == selectedClip;
+            g.setColour (base.withMultipliedBrightness (0.62f));
+            g.fillRoundedRectangle (r, 3.0f);
+            {
+                juce::Graphics::ScopedSaveState header2 (g);
+                g.reduceClipRegion (r.withHeight (15.0f).getSmallestIntegerContainer());
+                g.setColour (selected ? base.brighter (0.4f) : base);
+                g.fillRoundedRectangle (r, 3.0f);
+            }
 
-            const auto visible = r.getIntersection (lane.toFloat()).reduced (0, 16.0f).withTrimmedBottom (-14.0f);
+            const auto visible = r.withTrimmedTop (16.0f).withTrimmedBottom (1.0f).getIntersection (lane.toFloat());
             if (missing)
             {
                 g.setColour (colours::text);
@@ -232,23 +132,26 @@ void TrackRow::paint (juce::Graphics& g)
             {
                 auto& thumb = waveforms.get (file);
                 const double from = (double) c.sourceOffset / rate + (visible.getX() - r.getX()) / view.pixelsPerSecond;
-                g.setColour (colours::wave.withMultipliedAlpha (t->mute ? 0.4f : 1.0f));
+                g.setColour (base.brighter (0.75f));
                 thumb.drawChannels (g, visible.toNearestInt(), from, from + visible.getWidth() / view.pixelsPerSecond, 1.0f);
             }
 
-            g.setColour (colours::text.withAlpha (0.85f));
-            g.setFont (juce::FontOptions (11.5f));
-            g.drawText (juce::File (file).getFileNameWithoutExtension(), r.withHeight (16).reduced (6, 0), juce::Justification::centredLeft);
-            g.setColour (i == selectedClip ? colours::accent : colours::outline);
-            g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == selectedClip ? 2.0f : 1.0f);
+            g.setColour (colours::outline);
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText (file.getFileNameWithoutExtension(), r.withHeight (15.0f).reduced (6, 0), juce::Justification::centredLeft);
+            if (selected)
+            {
+                g.setColour (colours::text);
+                g.drawRoundedRectangle (r.reduced (0.75f), 3.0f, 1.5f);
+            }
         }
 
         if (auto take = session.getTake (id); take != nullptr && take->getStartPosition() >= 0 && rate > 0.0)
         {
             const auto peaks = take->copyPeaks();
             const auto r = clipBounds (take->getStartPosition(), (juce::int64) peaks.size() * AudioChunk::capacity, rate);
-            g.setColour (colours::record.withAlpha (0.35f));
-            g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (colours::record.withMultipliedBrightness (0.5f));
+            g.fillRoundedRectangle (r, 3.0f);
             g.setColour (colours::record.brighter (0.4f));
             const double chunkWidth = AudioChunk::capacity / rate * view.pixelsPerSecond;
 
@@ -264,8 +167,8 @@ void TrackRow::paint (juce::Graphics& g)
             }
         }
 
-        g.setColour (colours::accent);
-        g.fillRect ((float) headerWidth + view.toX (lastPlayhead) - 0.5f, 0.0f, 1.5f, (float) getHeight());
+        g.setColour (colours::text);
+        g.fillRect ((float) headerWidth + view.toX (lastPlayhead) - 0.5f, 0.0f, 1.0f, (float) getHeight());
     }
 
     g.setColour (colours::outline);
@@ -274,21 +177,19 @@ void TrackRow::paint (juce::Graphics& g)
 
 void TrackRow::resized()
 {
-    auto r = getLocalBounds().removeFromLeft (headerWidth).withTrimmedLeft (12).reduced (0, 8);
-    meter.setBounds (r.removeFromRight (30).withTrimmedRight (10));
-    r.removeFromRight (8);
+    auto r = getLocalBounds().removeFromLeft (headerWidth).withTrimmedLeft (30).withTrimmedBottom (1);
+    meter.setBounds (r.removeFromRight (16).reduced (3, 5));
+    r = r.reduced (4, 9);
 
-    auto top = r.removeFromTop (26);
-    menu.setBounds (top.removeFromRight (30));
-    for (auto* b : { &solo, &mute, &monitor, &arm })
-        b->setBounds (top.removeFromRight (28));
+    auto top = r.removeFromTop (24);
+    for (auto* b : { &monitor, &arm, &solo, &mute })
+        b->setBounds (top.removeFromRight (25));
     name.setBounds (top);
 
     r.removeFromTop (6);
-    auto bottom = r.removeFromBottom (28);
-    pan.setBounds (bottom.removeFromRight (34).expanded (0, 2));
-    gain.setBounds (bottom);
-    input.setBounds (r.withSizeKeepingCentre (r.getWidth(), 22));
+    input.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
+    r.removeFromLeft (6);
+    gain.setBounds (r);
 }
 
 void TrackRow::mouseDown (const juce::MouseEvent& e)
@@ -316,19 +217,5 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 
     onSelect (nullptr, -1);
     onSeek (juce::jmax (0.0, view.toSeconds (e.position.x - (float) headerWidth)));
-}
-
-void TrackRow::showMenu()
-{
-    if (! menu.isEnabled())
-        return;
-
-    juce::PopupMenu m;
-    m.addItem ("Rename", [this] { name.showEditor(); });
-    m.addSeparator();
-    // Removing the track deletes this component, so run it after the menu has unwound.
-    m.addItem ("Remove track (audio files are kept)", [&s = session, trackId = id]
-               { juce::MessageManager::callAsync ([&s, trackId] { s.removeTrack (trackId); }); });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menu));
 }
 } // namespace sf

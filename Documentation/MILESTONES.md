@@ -6,13 +6,13 @@ A feature is listed as done only when it is implemented and tested.
 |---|---|---|
 | 1 | Audio engine, devices, basic recording | Implemented; automated tests pass; hardware check outstanding |
 | 2 | Multitrack arrangement and waveform editing | Next |
-| 3 | Mixer and routing | Not started |
+| 3 | Mixer and routing | Console with basic channel strips; no inserts, sends or buses |
 | 4 | VST3 hosting | Not started |
 | 5 | MIDI engine, piano roll, controllers | Not started |
 | 6 | Virtual instruments | Not started |
 | 7 | Guitar environment | Not started |
 | 8 | Mastering | Not started |
-| 9 | Graphics and themes | Not started, apart from the first theme's basics |
+| 9 | Graphics and themes | Not started, apart from the default theme |
 | 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
 
 ## Known limits in Milestone 1

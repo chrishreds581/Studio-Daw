@@ -79,7 +79,7 @@ private:
     class DiskThread;
 
     bool send (Command) noexcept;
-    void handleCommands() noexcept;
+    void handleCommands (int numCommands) noexcept;
     void swapPlan() noexcept;
     void processSlice (const float* const* in, int numIn, float* const* out, int numOut, int offset, int n) noexcept;
     void finishTakes() noexcept;

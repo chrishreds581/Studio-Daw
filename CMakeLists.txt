@@ -58,10 +58,11 @@ juce_add_gui_app(StudioForgePro
     HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input)
 
 target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
-    Source/Themes/GraphiteLookAndFeel.cpp
+    Source/Themes/StudioLookAndFeel.cpp
     Source/UI/Main.cpp
     Source/UI/MainComponent.cpp
-    Source/UI/Timeline.cpp)
+    Source/UI/Timeline.cpp
+    Source/UI/TrackControls.cpp)
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
@@ -86,6 +87,6 @@ endif()
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/MainComponent.cpp Source/UI/Timeline.cpp
-        Source/Themes/GraphiteLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/MainComponent.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
+        Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

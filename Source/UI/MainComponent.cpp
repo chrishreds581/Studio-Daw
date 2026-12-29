@@ -111,6 +111,13 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
     button (exportButton,   "Export the mix as a WAV file", [this] { exportMix(); });
     button (audioButton,    "Choose the audio interface, sample rate and buffer size", [this] { showAudioSettings(); });
+    button (consoleButton,  "Show or hide the console", [this]
+    {
+        settings.setValue ("showConsole", consoleButton.getToggleState());
+        resized();
+    });
+    consoleButton.setClickingTogglesState (true);
+    consoleButton.setToggleState (settings.getBoolValue ("showConsole", true), juce::dontSendNotification);
     button (addTrackButton, "Add an audio track", [this] { session.addTrack(); });
     button (zoomOut,        "Zoom out", [this] { zoom (0.7, getPlayheadSeconds()); });
     button (zoomIn,         "Zoom in", [this] { zoom (1.0 / 0.7, getPlayheadSeconds()); });
@@ -128,37 +135,28 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     setIcon (stopButton, path, colours::text, colours::text);
     path.clear();
     path.addTriangle (0, 0, 0, 20, 18, 10);
-    setIcon (playButton, path, colours::text, colours::monitor);
+    setIcon (playButton, path, colours::text, colours::outline);
     path.clear();
     path.addEllipse (0, 0, 20, 20);
     setIcon (recordButton, path, colours::record, colours::text);
     recordButton.setColour (juce::TextButton::buttonOnColourId, colours::record);
-    playButton.setColour (juce::TextButton::buttonOnColourId, colours::background);
+    playButton.setColour (juce::TextButton::buttonOnColourId, colours::accent);
 
-    clock.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 27.0f, juce::Font::bold));
-    clock.setColour (juce::Label::textColourId, colours::accent);
-    clock.setColour (juce::Label::backgroundColourId, colours::outline);
+    clock.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 25.0f, juce::Font::bold));
+    clock.setColour (juce::Label::textColourId, colours::text);
+    clock.setColour (juce::Label::backgroundColourId, colours::field);
     clock.setJustificationType (juce::Justification::centred);
-    deviceLabel.setFont (juce::FontOptions (12.5f));
-    statsLabel.setFont (juce::FontOptions (12.5f));
-    statsLabel.setColour (juce::Label::textColourId, colours::dimText);
-    statsLabel.setJustificationType (juce::Justification::centredRight);
-    masterLabel.setText ("Master", juce::dontSendNotification);
-    masterLabel.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    for (auto* l : { &deviceLabel, &statsLabel })
+    {
+        l->setFont (juce::FontOptions (11.5f));
+        l->setColour (juce::Label::textColourId, colours::dimText);
+        l->setMinimumHorizontalScale (0.8f);
+    }
+    titleLabel.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+    titleLabel.setJustificationType (juce::Justification::centred);
     emptyLabel.setText ("Add a track, choose its input, press R on the track to arm it, then press record.", juce::dontSendNotification);
     emptyLabel.setColour (juce::Label::textColourId, colours::dimText);
     emptyLabel.setJustificationType (juce::Justification::centred);
-
-    master.setRange (-60.0, 10.0, 0.1);
-    master.setSkewFactorFromMidPoint (-12.0);
-    master.setSliderStyle (juce::Slider::LinearHorizontal);
-    master.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
-    master.setDoubleClickReturnValue (true, 0.0);
-    master.setTooltip ("Master level. Double-click for 0 dB.");
-    master.textFromValueFunction = [] (double d) { return d <= -60.0 ? juce::String ("-inf") : juce::String (d, 1) + " dB"; };
-    master.valueFromTextFunction = [] (const juce::String& t) { return t.contains ("inf") ? -60.0 : t.getDoubleValue(); };
-    master.updateText();
-    master.onValueChange = [this] { session.setMasterDb (master.getValue() <= -60.0 ? -100.0f : (float) master.getValue()); };
 
     ruler.onSeek = [this] (double s) { seek (s); };
     viewport.setViewedComponent (&rowHolder, false);
@@ -167,8 +165,8 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     scroll.setAutoHide (false);
     waveforms.onUpdate = [this] { rowHolder.repaint(); };
 
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &clock, &deviceLabel, &statsLabel, &masterLabel, &master,
-                                                                         &masterMeter, &ruler, &viewport, &scroll, &emptyLabel })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &clock, &titleLabel, &deviceLabel, &statsLabel,
+                                                                         &masterMeter, &ruler, &viewport, &scroll, &emptyLabel, &console })
         addAndMakeVisible (c);
 
     session.addChangeListener (this);
@@ -485,7 +483,6 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
         }
     }
 
-    master.setValue (session.getData().masterDb, juce::dontSendNotification);
     refreshRows();
     viewChanged();
 }
@@ -502,6 +499,7 @@ void MainComponent::refreshRows()
 
     for (auto& r : rows)
         r->refresh (inputNames, session.isRecording());
+    console.refresh (inputNames, session.isRecording());
 
     emptyLabel.setVisible (rows.empty());
 }
@@ -511,7 +509,7 @@ void MainComponent::rebuildRows()
     rows.clear();
     for (auto& t : session.getData().tracks)
     {
-        auto row = std::make_unique<TrackRow> (session, t.id, view, waveforms);
+        auto row = std::make_unique<TrackRow> (session, t.id, (int) rows.size(), view, waveforms);
         row->onSeek = [this] (double s) { seek (s); };
         row->onSelect = [this] (TrackRow* selected, int clip)
         {
@@ -525,6 +523,7 @@ void MainComponent::rebuildRows()
         rowHolder.addAndMakeVisible (*row);
         rows.push_back (std::move (row));
     }
+    console.rebuild();
     resized();
 }
 
@@ -565,9 +564,24 @@ void MainComponent::timerCallback()
         ruler.repaint();
     }
 
+    std::vector<Peaks> levels;
     for (auto& r : rows)
+    {
+        Peaks shown;
+        const auto* t = session.getTrack (r->getTrackId());
+        if (auto* runtime = session.getRuntime (r->getTrackId()); runtime != nullptr && t != nullptr)
+        {
+            // While armed, show what will be recorded; otherwise, what is heard.
+            const auto in = Peaks::take (runtime->inputMeter), out = Peaks::take (runtime->outputMeter);
+            shown = t->arm ? in : out;
+        }
+        levels.push_back (shown);
+        r->showLevels (shown);
         r->tick (playhead);
-    masterMeter.update (&engine.masterMeter);
+    }
+    const auto masterLevels = Peaks::take (engine.masterMeter);
+    masterMeter.update (masterLevels);
+    console.showLevels (levels, masterLevels);
 
     if (++ticks % 10 == 0)
     {
@@ -578,10 +592,11 @@ void MainComponent::timerCallback()
         deviceLabel.setColour (juce::Label::textColourId, status == S::running ? colours::dimText : colours::solo);
 
         const int xruns = juce::jmax (0, devices.getManager().getXRunCount());
-        statsLabel.setText (session.getFile().getFileNameWithoutExtension() + (session.isDirty() ? " (unsaved)" : "")
-                            + "   |   CPU " + juce::String (juce::roundToInt (devices.getManager().getCpuUsage() * 100.0)) + "%"
-                            + "   |   Dropouts " + juce::String (xruns)
-                            + "   |   Late disk reads " + juce::String (engine.getPlaybackDropoutFrames()),
+        titleLabel.setText (session.getFile().getFileNameWithoutExtension() + (session.isDirty() ? " (unsaved)" : ""),
+                            juce::dontSendNotification);
+        statsLabel.setText ("CPU " + juce::String (juce::roundToInt (devices.getManager().getCpuUsage() * 100.0)) + "%"
+                            + "  |  Dropouts " + juce::String (xruns)
+                            + "  |  Late disk reads " + juce::String (engine.getPlaybackDropoutFrames()),
                             juce::dontSendNotification);
     }
 }
@@ -590,53 +605,59 @@ void MainComponent::timerCallback()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
-    g.setGradientFill ({ colours::panelLight, 0, 0, colours::panel.darker (0.2f), 0, 104, false });
-    g.fillRect (0, 0, getWidth(), 104);
     g.setColour (colours::panel);
-    g.fillRect (0, getHeight() - 28, getWidth(), 28);
+    g.fillRect (0, 0, getWidth(), toolbarHeight - 2);
+    g.fillRect (0, toolbarHeight, TrackRow::headerWidth, 28);
+    g.setColour (colours::panelLight);
+    g.fillRect (0, getHeight() - transportHeight + 2, getWidth(), transportHeight - 2);
 }
 
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    auto footer = r.removeFromBottom (28).reduced (8, 0);
-    deviceLabel.setBounds (footer.removeFromLeft (footer.getWidth() / 2));
-    statsLabel.setBounds (footer);
 
-    auto top = r.removeFromTop (104).reduced (12, 8);
-    auto files = top.removeFromTop (28);
+    // Toolbar
+    auto top = r.removeFromTop (toolbarHeight).withTrimmedBottom (2).reduced (8, 6);
     for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &exportButton })
     {
-        b->setBounds (files.removeFromLeft (76));
-        files.removeFromLeft (4);
+        b->setBounds (top.removeFromLeft (66));
+        top.removeFromLeft (3);
     }
-    audioButton.setBounds (files.removeFromRight (130));
+    audioButton.setBounds (top.removeFromRight (112));
+    top.removeFromRight (3);
+    consoleButton.setBounds (top.removeFromRight (76));
+    titleLabel.setBounds (top);
 
-    top.removeFromTop (8);
+    // Transport, centred along the bottom
+    auto bar = r.removeFromBottom (transportHeight).withTrimmedTop (2).reduced (12, 9);
+    auto centre = bar.withSizeKeepingCentre (4 * 48 + 12 + 190, bar.getHeight());
+    auto left = bar.withRight (centre.getX() - 12);
+    auto right = bar.withLeft (centre.getRight() + 24);
     for (auto* b : { &rewind, &stopButton, &playButton, &recordButton })
-    {
-        b->setBounds (top.removeFromLeft (52));
-        top.removeFromLeft (4);
-    }
-    top.removeFromLeft (10);
-    clock.setBounds (top.removeFromLeft (210));
+        b->setBounds (centre.removeFromLeft (48).reduced (1, 0));
+    centre.removeFromLeft (12);
+    clock.setBounds (centre);
+    deviceLabel.setBounds (left.removeFromTop (left.getHeight() / 2));
+    statsLabel.setBounds (left);
+    masterMeter.setBounds (right.withSizeKeepingCentre (right.getWidth(), 14));
 
-    auto m = top.removeFromRight (juce::jmin (380, top.getWidth() - 12));
-    masterLabel.setBounds (m.removeFromLeft (62));
-    masterMeter.setBounds (m.removeFromBottom (18).withTrimmedRight (62));
-    master.setBounds (m);
+    console.setVisible (consoleButton.getToggleState());
+    if (console.isVisible())
+        console.setBounds (r.removeFromBottom (juce::jmin (consoleHeight, r.getHeight() - 170)).withTrimmedTop (3));
 
+    // Arrangement
     auto strip = r.removeFromTop (28);
-    auto left = strip.removeFromLeft (TrackRow::headerWidth).reduced (6, 2);
-    addTrackButton.setBounds (left.removeFromLeft (120));
-    zoomIn.setBounds (left.removeFromRight (30));
-    zoomOut.setBounds (left.removeFromRight (30));
-    scroll.setBounds (r.removeFromBottom (14).withTrimmedLeft (TrackRow::headerWidth));
+    auto tools = strip.removeFromLeft (TrackRow::headerWidth).reduced (6, 3);
+    addTrackButton.setBounds (tools.removeFromLeft (104));
+    zoomIn.setBounds (tools.removeFromRight (26));
+    tools.removeFromRight (2);
+    zoomOut.setBounds (tools.removeFromRight (26));
+    scroll.setBounds (r.removeFromBottom (12).withTrimmedLeft (TrackRow::headerWidth));
     viewport.setBounds (r);
-    ruler.setBounds (strip.withWidth (viewport.getWidth() - TrackRow::headerWidth));
+    ruler.setBounds (strip.withWidth (viewport.getMaximumVisibleWidth() - TrackRow::headerWidth));
     emptyLabel.setBounds (r);
 
-    rowHolder.setSize (viewport.getWidth(), juce::jmax (1, (int) rows.size() * TrackRow::height));
+    rowHolder.setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, (int) rows.size() * TrackRow::height));
     for (size_t i = 0; i < rows.size(); ++i)
         rows[i]->setBounds (0, (int) i * TrackRow::height, rowHolder.getWidth(), TrackRow::height);
 

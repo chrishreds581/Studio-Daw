@@ -229,6 +229,8 @@ public:
         testStopIsClickFree();
         testSeekWhilePlaying();
         testDeviceLossKeepsTake();
+        testRecordAndStopInOneBuffer();
+        testRecordWhilePlaybackFadesOut();
         testRefusals();
         testManyTracks();
         testNoAllocationsOnAudioThread();
@@ -579,6 +581,42 @@ private:
         rig.device.start (&rig.engine);
         expect (rig.session.play (0).wasOk());
         rig.waitUntilPlaying();
+    }
+
+    void testRecordAndStopInOneBuffer()
+    {
+        beginTest ("Pressing stop within the same buffer as record doesn't leave the session stuck");
+        Rig rig;
+        const auto id = rig.session.addTrack();
+        rig.session.editTrack (id, [] (TrackData& t) { t.arm = true; });
+        expect (rig.session.record (0).wasOk());
+        rig.stopAndSettle();                                     // no block has run since record()
+        expect (! rig.session.isRecording());
+        expect (rig.engine.getState() == State::stopped);
+        expectEquals ((int) rig.session.getTrack (id)->clips.size(), 0);
+    }
+
+    void testRecordWhilePlaybackFadesOut()
+    {
+        beginTest ("A recording that starts while playback is still fading out keeps its take open");
+        Rig rig;
+        auto track = std::make_shared<TrackRuntime> (48000.0);
+        rig.engine.setTracks ({ { track, nullptr } });
+        rig.engine.play (0);
+        rig.waitUntilPlaying();
+
+        juce::String error;
+        auto take = RecordingTake::create (rig.folder.getChildFile ("take.wav"), 48000.0, 1, 32, error);
+        rig.engine.setTracks ({ { track, take } });
+        rig.engine.play (96000, true);
+        rig.block (256);
+        rig.waitUntilPlaying();
+        for (int i = 0; i < 40; ++i) rig.block (256);
+        rig.engine.stop();
+        for (int i = 0; i < 2000 && ! take->isClosed(); ++i) { rig.block (256); juce::Thread::sleep (1); }
+        expect (take->isClosed());
+        expectEquals (take->getStartPosition(), (int64) 96000);
+        expectGreaterThan (take->getFramesWritten(), (int64) 10000);
     }
 
     void testRefusals()

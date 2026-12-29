@@ -10,6 +10,7 @@
 | Latency | An overdub through a simulated 733-sample round trip lines up exactly |
 | Mixing | Level, pan, mute, solo and master give the expected gains; export equals playback |
 | Clicks | Stopping fades out |
+| Transport races | Record then stop inside one buffer, and recording while playback fades out, both behave |
 | Slow disk | Lost audio is reported and later audio keeps its position |
 | Device loss | The take is kept, a substitute is used, and the original device returns |
 | Crash | A process killed while recording leaves a recoverable take |

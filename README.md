@@ -4,11 +4,13 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 
 **Status: Milestone 1 of 10.** It records, overdubs, plays back and mixes down audio. It has no plugin hosting, MIDI, clip editing or effects yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
+![The arrangement and console](Documentation/Images/arrangement.png)
+
 ## What works today
 
 - Recording onto any number of armed tracks, mono or stereo, as 16-bit, 24-bit or 32-bit float WAV
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
-- Level, pan, mute, solo, input monitoring and peak metering per track, plus a master fader
+- A console with level, pan, mute, solo, input monitoring and metering per track, plus a master fader
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - Recovery when an interface is unplugged, and recovery of takes after a crash
 - Sessions that save, reopen and copy with their audio; mix export to WAV

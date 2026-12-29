@@ -236,7 +236,10 @@ void AudioEngine::finishTakes() noexcept
 
 void AudioEngine::enterStopped() noexcept
 {
-    finishTakes();
+    // If a new start is waiting for the old position to fade out, the plan's takes belong to that start.
+    if (! hasPendingStart)
+        finishTakes();
+
     capturing = stopping = false;
     tailRemaining = 0;
 
@@ -246,7 +249,7 @@ void AudioEngine::enterStopped() noexcept
     state.store (State::stopped, std::memory_order_release);
 }
 
-void AudioEngine::handleCommands() noexcept
+void AudioEngine::handleCommands (int numCommands) noexcept
 {
     const auto begin = [this] (const Command& c)
     {
@@ -266,7 +269,7 @@ void AudioEngine::handleCommands() noexcept
         begin (pendingStart);
     }
 
-    commandFifo.read (commandFifo.getNumReady()).forEach ([&] (int i)
+    commandFifo.read (numCommands).forEach ([&] (int i)
     {
         const auto& c = commands[(size_t) i];
         const auto s = state.load (std::memory_order_relaxed);
@@ -312,9 +315,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 {
     const juce::ScopedNoDenormals noDenormals;
 
-    // Commands before plan: a plan is always published before the command that relies on it.
-    handleCommands();
+    // A plan is always published before the command that relies on it. Counting the commands first, then
+    // taking the plan, then acting guarantees that every command sees the plan (and takes) it was sent with.
+    const int numCommands = commandFifo.getNumReady();
     swapPlan();
+    handleCommands (numCommands);
 
     if (state.load (std::memory_order_relaxed) == State::preroll
         && disk->primedGeneration.load (std::memory_order_acquire) == generation)

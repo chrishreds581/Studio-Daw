@@ -55,7 +55,7 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (content, true);
             setResizable (true, true);
-            setResizeLimits (980, 480, 10000, 10000);
+            setResizeLimits (980, 600, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
             content->grabKeyboardFocus();
@@ -67,7 +67,7 @@ private:
     };
 
     juce::ApplicationProperties properties;
-    sf::GraphiteLookAndFeel lookAndFeel;
+    sf::StudioLookAndFeel lookAndFeel;
     std::unique_ptr<Window> window;
 };
 

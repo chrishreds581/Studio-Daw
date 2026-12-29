@@ -1,7 +1,5 @@
 #pragma once
-#include "LevelMeter.h"
-#include "../ProjectManager/SessionController.h"
-#include <juce_audio_utils/juce_audio_utils.h>
+#include "TrackControls.h"
 
 namespace sf
 {
@@ -43,41 +41,29 @@ private:
     const TimelineView& view;
 };
 
-/** One track: controls on the left, clips on the right. */
-class TrackRow final : public juce::Component
+/** One track in the arrangement: controls on the left, clips on the right. */
+class TrackRow final : public TrackControls
 {
 public:
-    static constexpr int headerWidth = 336, height = 104;
+    static constexpr int headerWidth = 288, height = 72;
 
-    TrackRow (SessionController&, juce::String trackId, const TimelineView&, WaveformCache&);
+    TrackRow (SessionController&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
 
-    void refresh (const juce::StringArray& inputNames, bool recording);
     void tick (double playhead);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
-    const juce::String& getTrackId() const { return id; }
 
     int selectedClip = -1;
     std::function<void (TrackRow*, int clip)> onSelect;
     std::function<void (double)> onSeek;
 
 private:
-    void showMenu();
     juce::Rectangle<int> laneBounds() const { return getLocalBounds().withTrimmedLeft (headerWidth); }
     juce::Rectangle<float> clipBounds (juce::int64 start, juce::int64 length, double rate) const;
 
-    SessionController& session;
-    const juce::String id;
     const TimelineView& view;
     WaveformCache& waveforms;
-
-    juce::Label name;
-    juce::TextButton arm { "R" }, monitor { "I" }, mute { "M" }, solo { "S" }, menu { "..." };
-    juce::ComboBox input;
-    juce::Slider gain, pan;
-    LevelMeter meter { true };
-    juce::StringArray shownInputs;
     double lastPlayhead = 0.0;
 };
 } // namespace sf

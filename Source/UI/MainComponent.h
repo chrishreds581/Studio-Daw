@@ -50,6 +50,7 @@ private:
     double getRate() const;
     double getPlayheadSeconds() const { return (double) engine.getPosition() / getRate(); }
     static juce::File makeUntitledFile();
+    static constexpr int toolbarHeight = 40, transportHeight = 58, consoleHeight = 290;
 
     juce::PropertiesFile& settings;
     AudioEngine engine;
@@ -59,17 +60,17 @@ private:
     TimelineView view;
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, addTrackButton { "+ Add Track" };
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, addTrackButton { "+ Add Track" };
     juce::TextButton zoomOut { "-" }, zoomIn { "+" };
     juce::DrawableButton rewind { "Return to start", juce::DrawableButton::ImageOnButtonBackground },
                          stopButton { "Stop", juce::DrawableButton::ImageOnButtonBackground },
                          playButton { "Play", juce::DrawableButton::ImageOnButtonBackground },
                          recordButton { "Record", juce::DrawableButton::ImageOnButtonBackground };
-    juce::Label clock, deviceLabel, statsLabel, masterLabel, emptyLabel;
-    juce::Slider master;
+    juce::Label clock, titleLabel, deviceLabel, statsLabel, emptyLabel;
     LevelMeter masterMeter { false };
 
     TimeRuler ruler { view };
+    Console console { session };
     juce::Viewport viewport;
     juce::Component rowHolder;
     std::vector<std::unique_ptr<TrackRow>> rows;
