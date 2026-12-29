@@ -1,4 +1,4 @@
-name: Build
+name: Windows and engine tests
 
 on:
   push:
@@ -37,52 +37,6 @@ jobs:
         env:
           # The tests replace operator new to detect allocations, which ASan would report as a mismatch.
           ASAN_OPTIONS: alloc_dealloc_mismatch=0
-
-  macos:
-    name: macOS universal (${{ matrix.config }})
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [Release, Debug]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        run: |
-          cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
-          cmake --build build --config ${{ matrix.config }} -- -quiet
-      - name: Test (Apple Silicon)
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --timeout 600
-      - name: Package DMG
-        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/${{ matrix.config }}/581.app" "581-macOS-${{ matrix.config }}.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: 581-macOS-${{ matrix.config }}
-          path: 581-macOS-${{ matrix.config }}.dmg
-          if-no-files-found: error
-      - name: Keep the tests for the Intel job
-        if: matrix.config == 'Release'
-        run: tar -czf tests.tgz -C build/StudioForgeTests_artefacts/Release StudioForgeTests
-      - uses: actions/upload-artifact@v4
-        if: matrix.config == 'Release'
-        with:
-          name: mac-tests
-          path: tests.tgz
-          retention-days: 1
-
-  macos-intel:
-    name: macOS tests on a real Intel Mac
-    needs: macos
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mac-tests
-      - name: Test (x86_64)
-        run: |
-          tar -xzf tests.tgz
-          uname -m
-          ./StudioForgeTests
 
   windows:
     name: Windows x64 (${{ matrix.config }})

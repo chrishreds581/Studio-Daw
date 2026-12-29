@@ -21,7 +21,7 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 
 ## Get it
 
-Open the newest successful run under **Actions > Build** and download:
+Open **Actions**, choose **Windows and engine tests** or **macOS**, open the newest successful run and download:
 
 | Artifact | Contents |
 |---|---|
