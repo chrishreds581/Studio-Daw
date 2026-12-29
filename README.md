@@ -31,6 +31,16 @@ Open **Actions**, choose **Windows and engine tests** or **macOS**, open the new
 
 These builds aren't signed with a paid developer certificate, so macOS and Windows warn on first launch. [Documentation/BUILDING.md](Documentation/BUILDING.md#first-launch) explains how to open them.
 
+### Build it on your own Mac
+
+With Xcode or Apple's Command Line Tools installed, paste this into Terminal:
+
+```sh
+git clone https://github.com/chrishreds581/Studio-Daw.git ~/581 && bash ~/581/build-on-mac.sh
+```
+
+It builds and tests the app and opens `581.dmg`. Use `bash ~/581/build-on-mac.sh xcode` to work in Xcode instead.
+
 ## Make a recording
 
 1. Open **Audio Settings** and choose your interface.
