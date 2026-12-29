@@ -50,6 +50,17 @@ var SessionData::toVar() const
             clipList.add (var (o));
         }
 
+        juce::Array<var> insertList;
+        for (auto& i : t.inserts)
+        {
+            auto* p = new juce::DynamicObject();
+            p->setProperty ("name", i.name);
+            p->setProperty ("plugin", i.plugin);
+            p->setProperty ("state", i.state);
+            p->setProperty ("bypassed", i.bypassed);
+            insertList.add (var (p));
+        }
+
         auto* o = new juce::DynamicObject();
         o->setProperty ("id", t.id);
         o->setProperty ("name", t.name);
@@ -63,6 +74,7 @@ var SessionData::toVar() const
         o->setProperty ("inputChannel", t.inputChannel);
         if (t.colour != 0)
             o->setProperty ("colour", juce::String::toHexString ((juce::int64) t.colour));
+        o->setProperty ("inserts", insertList);
         o->setProperty ("clips", clipList);
         trackList.add (var (o));
     }
@@ -118,6 +130,10 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
             for (auto& cv : *list)
                 t.clips.push_back ({ cv["file"].toString(), (juce::int64) cv["start"],
                                      (juce::int64) cv["sourceOffset"], (juce::int64) cv["length"] });
+
+        if (auto* list = tv["inserts"].getArray())
+            for (auto& iv : *list)
+                t.inserts.push_back ({ iv["name"].toString(), iv["plugin"].toString(), iv["state"].toString(), (bool) iv["bypassed"] });
 
         s.tracks.push_back (std::move (t));
     }

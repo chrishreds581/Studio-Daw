@@ -25,25 +25,59 @@ juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, float masterGain
         return juce::Result::fail ("Unsupported export format.");
 
     constexpr int block = AudioChunk::capacity;
+    static_assert (block <= PluginSlot::maxBlock);
+
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return info; }
+        PositionInfo info;
+    } playHead;
+    playHead.info.setIsPlaying (true);
+    playHead.info.setBpm (120.0);
+
+    int leadIn = 0;
+    double tail = 0.0;
+    for (auto& t : tracks)
+    {
+        leadIn = juce::jmax (leadIn, t.inserts.getLatency());
+        for (auto& p : t.inserts.slots)
+        {
+            p->getPlugin().setNonRealtime (true);
+            p->getPlugin().setPlayHead (&playHead);
+            const auto seconds = p->getPlugin().getTailLengthSeconds();
+            if (seconds > 0.0 && ! p->bypassed.load())
+                tail = juce::jmax (tail, juce::jmin (10.0, seconds));
+        }
+    }
+    const juce::ScopeGuard detach { [&] { for (auto& t : tracks) for (auto& p : t.inserts.slots) p->getPlugin().setPlayHead (nullptr); } };
+    length += (juce::int64) (tail * sampleRate);
+
     float left[block], right[block], mixL[block], mixR[block];
     juce::Random random;
     const float lsb = bitDepth == 32 ? 0.0f : 1.0f / (float) (1 << (bitDepth - 1));
 
-    for (juce::int64 pos = 0; pos < length; pos += block)
+    for (juce::int64 pos = -leadIn, n64 = 0; pos < length; pos += n64)
     {
-        const int n = (int) juce::jmin ((juce::int64) block, length - pos);
+        // As in the engine: read early by each track's latency, and begin writing exactly at zero.
+        const int n = (int) (n64 = juce::jmin ((juce::int64) block, (pos < 0 ? 0 : length) - pos));
+        playHead.info.setTimeInSamples (juce::jmax ((juce::int64) 0, pos));
+        playHead.info.setTimeInSeconds ((double) juce::jmax ((juce::int64) 0, pos) / sampleRate);
         juce::FloatVectorOperations::clear (mixL, n);
         juce::FloatVectorOperations::clear (mixR, n);
 
         for (auto& t : tracks)
         {
             const auto g = panGains (t.gain, t.pan, t.stereo);
-            renderClips (t.clips, pos, n, left, right);
+            renderClips (t.clips, pos + t.inserts.getLatency(), n, left, right);
+            t.inserts.process (left, right, n);
             juce::FloatVectorOperations::multiply (left, g.left, n);
             juce::FloatVectorOperations::multiply (right, g.right, n);
             juce::FloatVectorOperations::add (mixL, left, n);
             juce::FloatVectorOperations::add (mixR, right, n);
         }
+
+        if (pos < 0)
+            continue;
 
         for (int i = 0; i < n; ++i)
         {

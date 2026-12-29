@@ -53,17 +53,19 @@ private:
     double getRate() const;
     double getPlayheadSeconds() const { return (double) engine.getPosition() / getRate(); }
     static juce::File makeUntitledFile();
-    static constexpr int toolbarHeight = 40, transportHeight = 58, consoleHeight = 290;
+    static constexpr int toolbarHeight = 40, transportHeight = 58, consoleHeight = 314;
 
     juce::PropertiesFile& settings;
     AudioEngine engine;
-    SessionController session { engine };
+    PluginHost pluginHost;
+    SessionController session { engine, &pluginHost };
+    PluginUi pluginUi { session, pluginHost };
     DeviceController devices { engine };
     WaveformCache waveforms;
     TimelineView view;
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Add Track" };
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Add Track" };
     juce::TextButton zoomOut { "-" }, zoomIn { "+" };
     juce::DrawableButton rewind { "Return to start", juce::DrawableButton::ImageOnButtonBackground },
                          moveButton { "Move transport", juce::DrawableButton::ImageOnButtonBackground },
@@ -74,7 +76,7 @@ private:
     LevelMeter masterMeter { false };
 
     TimeRuler ruler { view };
-    Console console { session };
+    Console console { pluginUi };
     juce::Viewport viewport;
     juce::Component rowHolder;
     std::vector<std::unique_ptr<TrackRow>> rows;

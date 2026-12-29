@@ -16,8 +16,11 @@
 | Crash | A process killed while recording leaves a recoverable take |
 | Sessions | Reopening restores everything; damaged files are refused |
 | Real-time safety | No allocation in engine callbacks (Linux also checks `malloc`) |
+| Plugins | A real VST3 is found, loaded, saved, reopened and exported; one that crashes during scanning does no harm; tracks stay sample-exact with 1000 samples of plugin latency; recordings stay clean |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
+
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery` or `Plugins` runs one group.
 
 ## What this can't show
 

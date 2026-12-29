@@ -1,6 +1,6 @@
 #pragma once
 #include "LevelMeter.h"
-#include "../ProjectManager/SessionController.h"
+#include "PluginUi.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace sf
@@ -10,7 +10,7 @@ namespace sf
 class TrackControls : public juce::Component, private juce::ChangeListener
 {
 public:
-    TrackControls (SessionController&, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle);
+    TrackControls (PluginUi&, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle);
 
     virtual void refresh (const juce::StringArray& inputNames, bool recording);
     void showLevels (Peaks p) { meter.update (p); }
@@ -25,6 +25,7 @@ protected:
     /** Opens the menu for a right-click anywhere on the controls, including the name. Returns true if handled. */
     bool handledByMenu (const juce::MouseEvent&);
 
+    PluginUi& pluginUi;
     SessionController& session;
     const juce::String id;
     const int number;
@@ -49,18 +50,21 @@ private:
 class ChannelStrip final : public TrackControls
 {
 public:
-    ChannelStrip (SessionController& s, juce::String trackId, int index);
+    ChannelStrip (PluginUi&, juce::String trackId, int index);
     void refresh (const juce::StringArray& inputNames, bool recording) override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent& e) override { handledByMenu (e); }
+
+private:
+    InsertRack rack;
 };
 
 /** The console: a strip per track, and the master fader on the right. */
 class Console final : public juce::Component
 {
 public:
-    explicit Console (SessionController&);
+    explicit Console (PluginUi&);
     void rebuild();
     /** Wider strips, for the full-window Mix view. */
     void setLarge (bool);
@@ -72,6 +76,7 @@ public:
 private:
     static constexpr int masterWidth = 112;
     int stripWidth = 96;
+    PluginUi& pluginUi;
     SessionController& session;
     juce::Viewport viewport;
     juce::Component holder;

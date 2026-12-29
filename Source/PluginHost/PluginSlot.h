@@ -1,0 +1,79 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+namespace sf
+{
+/** One loaded effect. Always presents stereo in and out, whatever the plugin's own layout.
+
+    Created, prepared, edited and destroyed on the message thread; process() runs on one audio thread.
+*/
+class PluginSlot final : private juce::AudioProcessorListener
+{
+public:
+    static constexpr int maxBlock = 1024;
+
+    /** Returns null and fills `error` if the plugin can't work as an audio effect. */
+    static std::shared_ptr<PluginSlot> create (std::unique_ptr<juce::AudioPluginInstance>, double sampleRate, juce::String& error);
+    ~PluginSlot() override;
+
+    /** Must not run while process() might. */
+    void prepare (double sampleRate);
+    double getPreparedRate() const noexcept { return preparedRate; }
+
+    /** Real-time safe apart from whatever the plugin itself does. n <= maxBlock. */
+    void process (float* left, float* right, int n) noexcept;
+
+    /** Bypassing fades to the input, delayed by the plugin's latency so timing doesn't jump. */
+    std::atomic<bool> bypassed { false };
+
+    /** Latency the engine is compensating for. */
+    int getLatency() const noexcept { return latency.load(); }
+    /** Adopts the plugin's current latency; true if it changed. Message thread. */
+    bool refreshLatency();
+    /** True once after the user (or the plugin) changed a setting. */
+    bool takeEdited() noexcept { return edited.exchange (false); }
+
+    juce::AudioPluginInstance& getPlugin() noexcept { return *plugin; }
+
+private:
+    explicit PluginSlot (std::unique_ptr<juce::AudioPluginInstance>);
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { edited.store (true); }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override { edited.store (true); }
+    int clampLatency (int) const noexcept;
+
+    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    juce::AudioBuffer<float> work;
+    juce::MidiBuffer midi;
+    std::vector<float> dry[2];                 // power-of-two ring holding the delayed input
+    size_t dryWrite = 0;
+    float wet = 1.0f, wetStep = 0.01f;
+    double preparedRate = 0.0;
+    std::atomic<int> latency { 0 };
+    std::atomic<bool> edited { false };
+
+    JUCE_DECLARE_NON_COPYABLE (PluginSlot)
+};
+
+/** The effects on one track, in order. Immutable once the engine has it. */
+struct InsertChain
+{
+    std::vector<std::shared_ptr<PluginSlot>> slots;
+
+    int getLatency() const noexcept
+    {
+        int total = 0;
+        for (auto& s : slots)
+            total += s->getLatency();
+        return total;
+    }
+
+    void process (float* left, float* right, int n) const noexcept
+    {
+        for (auto& s : slots)
+            s->process (left, right, n);
+    }
+};
+} // namespace sf

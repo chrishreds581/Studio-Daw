@@ -47,8 +47,9 @@ class TrackRow final : public TrackControls
 public:
     static constexpr int headerWidth = 288, height = 72;
 
-    TrackRow (SessionController&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
+    TrackRow (PluginUi&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
 
+    void refresh (const juce::StringArray& inputNames, bool recording) override;
     void tick (double playhead);
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -64,6 +65,7 @@ private:
 
     const TimelineView& view;
     WaveformCache& waveforms;
+    juce::TextButton plugins { "FX" };
     double lastPlayhead = 0.0;
 };
 } // namespace sf

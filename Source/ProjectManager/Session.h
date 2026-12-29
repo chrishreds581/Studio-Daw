@@ -10,6 +10,15 @@ struct ClipData
     juce::int64 start = 0, sourceOffset = 0, length = 0;
 };
 
+/** A plugin on a track. Kept as saved if the plugin is missing, so nothing is lost by opening on another computer. */
+struct InsertData
+{
+    juce::String name;
+    juce::String plugin;               // juce::PluginDescription as XML
+    juce::String state;                // the plugin's own settings, base64
+    bool bypassed = false;
+};
+
 struct TrackData
 {
     juce::String id, name;
@@ -18,6 +27,7 @@ struct TrackData
     int inputChannel = 0;
     juce::uint32 colour = 0;           // ARGB; 0 means the theme chooses
     std::vector<ClipData> clips;
+    std::vector<InsertData> inserts;
 };
 
 /** The saved document. Plain data; positions and lengths are in samples at `sampleRate`. */

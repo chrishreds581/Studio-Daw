@@ -49,10 +49,22 @@ void TimeRuler::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-TrackRow::TrackRow (SessionController& s, juce::String trackId, int index, const TimelineView& v, WaveformCache& w)
-    : TrackControls (s, std::move (trackId), index, juce::Slider::LinearHorizontal), view (v), waveforms (w)
+TrackRow::TrackRow (PluginUi& p, juce::String trackId, int index, const TimelineView& v, WaveformCache& w)
+    : TrackControls (p, std::move (trackId), index, juce::Slider::LinearHorizontal), view (v), waveforms (w)
 {
     name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    plugins.setWantsKeyboardFocus (false);
+    plugins.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    plugins.setTooltip ("Plugins on this track");
+    plugins.onClick = [this] { pluginUi.showTrackMenu (id, plugins); };
+    addAndMakeVisible (plugins);
+}
+
+void TrackRow::refresh (const juce::StringArray& inputs, bool recording)
+{
+    TrackControls::refresh (inputs, recording);
+    if (const auto* t = session.getTrack (id))
+        plugins.setToggleState (! t->inserts.empty(), juce::dontSendNotification);
 }
 
 void TrackRow::tick (double playhead)
@@ -187,6 +199,8 @@ void TrackRow::resized()
     name.setBounds (top);
 
     r.removeFromTop (6);
+    plugins.setBounds (r.removeFromLeft (30));
+    r.removeFromLeft (4);
     input.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
     r.removeFromLeft (6);
     gain.setBounds (r);

@@ -12,6 +12,8 @@
 
 Macs from 2015 run up to macOS 12, so they depend on the untested macOS 10.13 to 14 row until someone tries one.
 
+The app has also been built and opened on one of our own Macs with Xcode 27.3. Its model and macOS version still need adding here.
+
 ## Compilers
 
 | Platform | Compiler |

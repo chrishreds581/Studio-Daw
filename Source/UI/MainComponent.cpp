@@ -93,7 +93,7 @@ private:
 };
 
 //==============================================================================
-MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
+MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHost (p.getFile().getParentDirectory())
 {
     setWantsKeyboardFocus (true);
 
@@ -111,6 +111,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
     button (exportButton,   "Export the mix as a WAV file", [this] { exportMix(); });
     button (audioButton,    "Choose the audio interface, sample rate and buffer size", [this] { showAudioSettings(); });
+    button (pluginsButton,  "Find VST3 plugins and see any that failed", [this] { pluginUi.showScanPanel (this); });
     button (consoleButton,  "Show or hide the console", [this]
     {
         settings.setValue ("showConsole", consoleButton.getToggleState());
@@ -176,6 +177,10 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     for (juce::Component* c : std::initializer_list<juce::Component*> { &clock, &titleLabel, &deviceLabel, &statsLabel,
                                                                          &masterMeter, &ruler, &viewport, &scroll, &emptyLabel, &console })
         addAndMakeVisible (c);
+
+    pluginUi.onProblem = [this] (const juce::Result& r) { report (r); };
+    pluginUi.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
+    pluginHost.startScan (false);        // picks up anything installed since last time
 
     session.addChangeListener (this);
     devices.addChangeListener (this);
@@ -296,6 +301,9 @@ void MainComponent::openSession (const juce::File& f)
     if (const int n = session.getNumRecoveredTakes(); n > 0)
         showMessage ("Recording recovered", juce::String (n) + (n == 1 ? " take was" : " takes were")
                      + " still being recorded when 581 last closed. The audio has been restored.");
+    else if (! session.getPluginProblems().isEmpty())
+        showMessage ("Some plugins didn't load", session.getPluginProblems().joinIntoString ("\n")
+                     + "\n\nThe session is fine without them, and their settings are kept.");
     else if (! session.getMissingFiles().isEmpty())
         showMessage ("Missing audio", "These files weren't found in the session's Audio folder:\n\n"
                      + session.getMissingFiles().joinIntoString ("\n"));
@@ -535,7 +543,7 @@ void MainComponent::rebuildRows()
     rows.clear();
     for (auto& t : session.getData().tracks)
     {
-        auto row = std::make_unique<TrackRow> (session, t.id, (int) rows.size(), view, waveforms);
+        auto row = std::make_unique<TrackRow> (pluginUi, t.id, (int) rows.size(), view, waveforms);
         row->onSeek = [this] (double s) { seek (s); };
         row->onSelect = [this] (TrackRow* selected, int clip)
         {
@@ -556,6 +564,7 @@ void MainComponent::rebuildRows()
 void MainComponent::timerCallback()
 {
     session.poll();
+    pluginUi.update();
     if (const auto w = session.takeWarning(); w.isNotEmpty())
         showMessage ("Recording problem", w);
 
@@ -651,6 +660,8 @@ void MainComponent::resized()
         top.removeFromLeft (3);
     }
     audioButton.setBounds (top.removeFromRight (112));
+    top.removeFromRight (3);
+    pluginsButton.setBounds (top.removeFromRight (70));
     top.removeFromRight (3);
     consoleButton.setBounds (top.removeFromRight (76));
     top.removeFromLeft (14);

@@ -34,7 +34,7 @@ FetchContent_MakeAvailable(JUCE)
 
 set(SF_DEFINITIONS
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_REPORT_APP_USAGE=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
-    JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_JACK=0
+    JUCE_PLUGINHOST_VST3=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_JACK=0
     JUCE_ASIO=$<AND:$<BOOL:${WIN32}>,$<BOOL:${SF_ENABLE_ASIO}>>)
 
 set(SF_CORE_SOURCES
@@ -43,6 +43,8 @@ set(SF_CORE_SOURCES
     Source/AudioEngine/OfflineRenderer.cpp
     Source/AudioEngine/PlaybackStream.cpp
     Source/AudioRecording/RecordingTake.cpp
+    Source/PluginHost/PluginHost.cpp
+    Source/PluginHost/PluginSlot.cpp
     Source/ProjectManager/Session.cpp
     Source/ProjectManager/SessionController.cpp)
 
@@ -57,27 +59,32 @@ juce_add_gui_app(StudioForgePro
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "581 records audio from your interface and microphones."
     HARDENED_RUNTIME_ENABLED TRUE
-    HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input)
+    HARDENED_RUNTIME_OPTIONS
+        com.apple.security.device.audio-input
+        com.apple.security.cs.disable-library-validation        # load plugins signed by other companies
+        com.apple.security.cs.allow-jit                         # both needed by some plugins' own engines
+        com.apple.security.cs.allow-unsigned-executable-memory)
 
 target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/Themes/StudioLookAndFeel.cpp
     Source/UI/Main.cpp
     Source/UI/MainComponent.cpp
+    Source/UI/PluginUi.cpp
     Source/UI/Timeline.cpp
     Source/UI/TrackControls.cpp)
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
-    PRIVATE juce::juce_audio_utils
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
-    PRIVATE juce::juce_audio_utils
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
@@ -86,9 +93,30 @@ if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
     target_link_options(StudioForgeTests PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free)
 endif()
 
+# Real VST3 plugins for the hosting tests: one with a known delay, one that dies while being scanned.
+set(SF_CODE_TestDelay Sfdl)
+set(SF_CODE_TestCrash Sfcr)
+foreach(plugin TestDelay TestCrash)
+    juce_add_plugin(SF${plugin}
+        PRODUCT_NAME "SF${plugin}"
+        COMPANY_NAME "SF Tests"
+        PLUGIN_MANUFACTURER_CODE Sftt
+        PLUGIN_CODE ${SF_CODE_${plugin}}
+        FORMATS VST3
+        VST3_CATEGORIES Fx
+        VST3_AUTO_MANIFEST FALSE
+        COPY_PLUGIN_AFTER_BUILD FALSE)
+    target_sources(SF${plugin} PRIVATE Tests/Plugins/${plugin}.cpp)
+    target_compile_definitions(SF${plugin} PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(SF${plugin} PRIVATE juce::juce_audio_processors PUBLIC juce::juce_recommended_config_flags)
+    add_dependencies(StudioForgeTests SF${plugin}_VST3)
+    target_compile_definitions(StudioForgeTests PRIVATE
+        SF_${plugin}_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:SF${plugin}_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+endforeach()
+
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/MainComponent.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/MainComponent.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
         Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

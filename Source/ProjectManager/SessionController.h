@@ -2,6 +2,7 @@
 #include "Session.h"
 #include "../AudioEngine/AudioEngine.h"
 #include "../AudioEngine/OfflineRenderer.h"
+#include "../PluginHost/PluginHost.h"
 #include <juce_events/juce_events.h>
 #include <map>
 
@@ -14,7 +15,8 @@ namespace sf
 class SessionController final : public juce::ChangeBroadcaster
 {
 public:
-    explicit SessionController (AudioEngine&);
+    /** Without a PluginHost, saved plugins are kept but not loaded. */
+    explicit SessionController (AudioEngine&, PluginHost* = nullptr);
     ~SessionController() override;
 
     // Document ---------------------------------------------------------------
@@ -43,6 +45,17 @@ public:
     void setBitDepth (int);
     TrackRuntime* getRuntime (const juce::String& id) const;
 
+    // Plugins (refused while recording) ---------------------------------------
+    static constexpr int maxInserts = 8;
+    juce::Result addPlugin (const juce::String& trackId, const juce::PluginDescription&);
+    void removePlugin (const juce::String& trackId, int index);
+    void movePlugin (const juce::String& trackId, int from, int to);
+    void setPluginBypassed (const juce::String& trackId, int index, bool);
+    /** Null if the plugin is missing or failed to load. */
+    std::shared_ptr<PluginSlot> getSlot (const juce::String& trackId, int index) const;
+    /** Plugins that couldn't be loaded when the session was opened. */
+    const juce::StringArray& getPluginProblems() const noexcept { return pluginProblems; }
+
     // Transport --------------------------------------------------------------
     juce::Result play (juce::int64 position);
     /** Records onto every armed track. The session is saved first so the take can be recovered. */
@@ -56,7 +69,7 @@ public:
     juce::String takeWarning()                    { return std::exchange (warning, {}); }
 
     using ExportJob = std::function<juce::Result (const std::function<bool (double)>& progress)>;
-    /** Snapshots the session; the returned job can then run on any thread. */
+    /** Snapshots the session; the returned job can then run on any thread, but must be deleted on this one. */
     ExportJob makeExportJob (const juce::File&, int bitDepth);
 
 private:
@@ -69,6 +82,12 @@ private:
     void rebuildEngine();
     void applyParameters (const TrackData&);
     void recoverTakes();
+    std::shared_ptr<PluginSlot> instantiate (const InsertData&, double rate, juce::String& error);
+    void loadPlugins();
+    void capturePluginStates();
+    void retire (std::shared_ptr<PluginSlot>);
+    void retireAllPlugins();
+    void insertsChanged();
     void changed();
 
     AudioEngine& engine;
@@ -76,6 +95,11 @@ private:
     SessionData data;
     juce::File file;
     std::map<juce::String, std::shared_ptr<TrackRuntime>> runtimes;
+    using Slots = std::vector<std::shared_ptr<PluginSlot>>;     // parallel to TrackData::inserts
+    std::map<juce::String, Slots> plugins;
+    Slots retiredPlugins;              // kept until the engine lets go, so they are always deleted on this thread
+    juce::StringArray pluginProblems;
+    PluginHost* const host;
     double runtimeRate = 0.0;
     std::vector<ActiveTake> takes;
     bool dirty = false;

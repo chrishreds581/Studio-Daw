@@ -1,6 +1,7 @@
 #pragma once
 #include "TrackRuntime.h"
 #include "../AudioRecording/RecordingTake.h"
+#include "../PluginHost/PluginSlot.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 
@@ -16,6 +17,10 @@ namespace sf
     Message -> audio traffic is a lock-free command queue plus an atomically swapped,
     immutable RenderPlan. Retired plans are handed to the disk thread for deletion.
     The engine knows nothing about the UI.
+
+    Plugin delay: a track whose plugins add L samples of latency reads its clips L samples early, so what
+    comes out lines up with every other track. Nothing else is delayed, which keeps live monitoring quick.
+    Playback starts with a short lead-in, as long as the largest L, so the first note isn't cut off.
 */
 class AudioEngine final : public juce::AudioIODeviceCallback
 {
@@ -24,6 +29,7 @@ public:
     {
         std::shared_ptr<TrackRuntime>  track;
         std::shared_ptr<RecordingTake> take;     // null unless this track is recording
+        std::shared_ptr<const InsertChain> inserts;   // may be null
     };
 
     enum class State { stopped, preroll, playing, tail };
@@ -53,6 +59,9 @@ public:
     std::atomic<float> masterGain { 1.0f };
     PeakMeter masterMeter;
 
+    /** Tells plugins where the transport is. */
+    juce::AudioPlayHead& getPlayHead() noexcept    { return playHead; }
+
     // Diagnostics ------------------------------------------------------------
     juce::uint64 getCallbackCount() const noexcept { return callbackCount.load(); }
     /** Track-frames that were silent because the disk couldn't keep up. */
@@ -74,6 +83,13 @@ private:
         enum class Type { play, record, stop, locate } type = Type::stop;
         juce::int64 position = 0;
         juce::uint32 generation = 0;
+        int leadIn = 0;
+    };
+
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        juce::Optional<PositionInfo> getPosition() const override { return info; }
+        PositionInfo info;                           // audio thread only
     };
 
     class DiskThread;
@@ -96,19 +112,20 @@ private:
 
     // Audio thread only
     RenderPlan* plan = nullptr;
-    juce::int64 playPos = 0, capturePos = 0, pendingLocate = -1;
+    juce::int64 playPos = 0, startPos = 0, capturePos = 0, pendingLocate = -1;
     juce::uint32 generation = 0;
-    bool capturing = false, stopping = false, fadeIn = false;
+    bool capturing = false, stopping = false;
     int tailRemaining = 0;
     Command pendingStart;
     bool hasPendingStart = false;
     std::array<int, maxInputs> inputMap {};      // physical channel -> packed callback index, or -1
     alignas (32) float trackL[maxSlice], trackR[maxSlice], mixL[maxSlice], mixR[maxSlice], silence[maxSlice] {};
     juce::SmoothedValue<float> masterSmoothed;
+    PlayHead playHead;
 
     // Published
     std::atomic<State> state { State::stopped };
-    std::atomic<juce::int64> position { 0 }, dropoutFrames { 0 };
+    std::atomic<juce::int64> position { 0 }, streamPosition { 0 }, dropoutFrames { 0 };
     std::atomic<juce::uint64> callbackCount { 0 };
     std::atomic<juce::uint32> adoptedGeneration { 0 };
     std::atomic<double> sampleRate { 0.0 };
@@ -116,6 +133,7 @@ private:
     std::atomic<bool> deviceRunning { false };
 
     juce::uint32 lastGeneration = 0;             // message thread only
+    int leadIn = 0;                              // message thread only
     std::unique_ptr<DiskThread> disk;
 
     JUCE_DECLARE_NON_COPYABLE (AudioEngine)

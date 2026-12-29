@@ -5,10 +5,12 @@ class StudioForgeApplication final : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override       { return "581"; }
     const juce::String getApplicationVersion() override    { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override             { return false; }
+    bool moreThanOneInstanceAllowed() override             { return sf::PluginHost::isScannerCommandLine (getCommandLineParameterArray()); }
 
     void initialise (const juce::String& commandLine) override
     {
+        sf::PluginHost::runScannerIfRequested (getCommandLineParameterArray());
+
         juce::PropertiesFile::Options o;
         o.applicationName = "581";
         o.filenameSuffix = ".settings";
@@ -71,4 +73,22 @@ private:
     std::unique_ptr<Window> window;
 };
 
+#if JUCE_WINDOWS
 START_JUCE_APPLICATION (StudioForgeApplication)
+#else
+// The plugin scanner runs before any application start-up, so it never appears in the Dock or takes focus.
+JUCE_CREATE_APPLICATION_DEFINE (StudioForgeApplication)
+
+int main (int argc, char* argv[])
+{
+    if (const juce::StringArray args (argv + 1, argc - 1); sf::PluginHost::isScannerCommandLine (args))
+    {
+        const juce::ScopedJuceInitialiser_GUI init;
+        sf::PluginHost::runScannerIfRequested (args);
+        return 1;
+    }
+
+    juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
+    return juce::JUCEApplicationBase::main (argc, (const char**) argv);
+}
+#endif

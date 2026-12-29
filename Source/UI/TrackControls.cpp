@@ -17,8 +17,8 @@ void TrackControls::setUpFader (juce::Slider& s, juce::Slider::SliderStyle style
     s.updateText();
 }
 
-TrackControls::TrackControls (SessionController& s, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle)
-    : session (s), id (std::move (trackId)), number (index + 1), colour (colours::forTrack (index))
+TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle)
+    : pluginUi (ui), session (ui.session), id (std::move (trackId)), number (index + 1), colour (colours::forTrack (index))
 {
     name.setEditable (false, true);
     name.setTooltip ("Double-click to rename. Right-click for colour and more.");
@@ -190,9 +190,10 @@ void TrackControls::showMenu()
 }
 
 //==============================================================================
-ChannelStrip::ChannelStrip (SessionController& s, juce::String trackId, int index)
-    : TrackControls (s, std::move (trackId), index, juce::Slider::LinearVertical)
+ChannelStrip::ChannelStrip (PluginUi& p, juce::String trackId, int index)
+    : TrackControls (p, trackId, index, juce::Slider::LinearVertical), rack (p, trackId)
 {
+    addAndMakeVisible (rack);
     pan.setVisible (true);
     name.setJustificationType (juce::Justification::centred);
     name.setFont (juce::FontOptions (12.5f, juce::Font::bold));
@@ -233,13 +234,17 @@ void ChannelStrip::resized()
     for (auto* b : { &mute, &solo, &arm, &monitor })
         b->setBounds (buttons.removeFromLeft (w));
 
+    r.removeFromTop (3);
+    const int rackRows = juce::jlimit (1, SessionController::maxInserts, (r.getHeight() - 230) / InsertRack::rowHeight);
+    rack.setBounds (r.removeFromTop (rackRows * InsertRack::rowHeight));
+
     r.removeFromTop (5);
     meter.setBounds (r.removeFromRight (13).withTrimmedBottom (20));
     gain.setBounds (r);
 }
 
 //==============================================================================
-Console::Console (SessionController& s) : session (s)
+Console::Console (PluginUi& p) : pluginUi (p), session (p.session)
 {
     TrackControls::setUpFader (master, juce::Slider::LinearVertical);
     master.setColour (juce::Slider::trackColourId, colours::accent);
@@ -259,7 +264,7 @@ void Console::rebuild()
     int index = 0;
     for (auto& t : session.getData().tracks)
     {
-        strips.push_back (std::make_unique<ChannelStrip> (session, t.id, index++));
+        strips.push_back (std::make_unique<ChannelStrip> (pluginUi, t.id, index++));
         holder.addAndMakeVisible (*strips.back());
     }
     resized();

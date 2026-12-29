@@ -38,7 +38,11 @@ public:
     /** Writes at most one chunk; returns false if the queue is full. */
     bool fillOne (juce::int64 playhead);
     juce::uint32 getDiskGeneration() const noexcept  { return diskGeneration; }
-    bool isPrimed() const noexcept                   { return chunksSinceRelocate >= juce::jmin (8, fifo.capacity()); }
+    /** `extraFrames` allows for plugins that read ahead of the playhead. */
+    bool isPrimed (int extraFrames) const noexcept
+    {
+        return chunksSinceRelocate >= juce::jmin (8 + extraFrames / AudioChunk::capacity, fifo.capacity());
+    }
 
     // Audio thread (real-time safe)
     /** Copies audio for [position, position + n); gaps are silent. Returns frames that weren't ready. */

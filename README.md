@@ -4,15 +4,18 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: Milestone 1 of 10.** It records, overdubs, plays back and mixes down audio. It has no plugin hosting, MIDI, clip editing or effects yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, overdubs, plays back and mixes down audio, and runs VST3 effects. It has no MIDI, instruments or clip editing yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
+
+![A VST3 effect open on a track](Documentation/Images/plugins.png)
 
 ## What works today
 
 - Recording onto any number of armed tracks, mono or stereo, as 16-bit, 24-bit or 32-bit float WAV
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
 - A console with level, pan, mute, solo, input monitoring and metering per track, plus a master fader
+- VST3 effects on every track: up to eight each, with their own windows, live monitoring, automatic delay compensation, and settings saved in the session
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
@@ -46,6 +49,8 @@ It builds and tests the app and opens `581.dmg`. Use `bash ~/581/build-on-mac.sh
 1. Open **Audio Settings** and choose your interface.
 2. Click **+ Add Track**, choose its input, and press **R** on the track.
 3. Press record. Space stops, and Space again plays.
+
+To add an amp or effect, click **FX** on the track and choose a plugin. Your recording stays clean, so you can change the sound later.
 
 To hear yourself through 581, press **I** on the track. Use headphones.
 

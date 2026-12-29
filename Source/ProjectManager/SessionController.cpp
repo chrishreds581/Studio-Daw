@@ -2,12 +2,24 @@
 
 namespace sf
 {
-SessionController::SessionController (AudioEngine& e) : engine (e)
+SessionController::SessionController (AudioEngine& e, PluginHost* h) : engine (e), host (h)
 {
     formats.registerBasicFormats();
 }
 
-SessionController::~SessionController() { engine.setTracks ({}); }
+SessionController::~SessionController()
+{
+    engine.setTracks ({});
+    retireAllPlugins();
+
+    // Plugins must be deleted here, so give the engine a moment to release them.
+    for (int i = 0; i < 500 && ! retiredPlugins.empty(); ++i)
+    {
+        poll();
+        if (! retiredPlugins.empty())
+            juce::Thread::sleep (2);
+    }
+}
 
 //==============================================================================
 void SessionController::createNew (const juce::File& f)
@@ -15,6 +27,8 @@ void SessionController::createNew (const juce::File& f)
     jassert (! isRecording());
     file = f;
     data = {};
+    retireAllPlugins();
+    pluginProblems.clear();
     runtimes.clear();
     missingFiles.clear();
     recoveredTakes = 0;
@@ -35,10 +49,12 @@ juce::Result SessionController::open (const juce::File& f)
 
     data = std::move (loaded);
     file = f;
+    retireAllPlugins();
     runtimes.clear();
     recoveredTakes = 0;
     dirty = false;
     recoverTakes();
+    loadPlugins();
     rebuildEngine();
     engine.locate (0);
     sendChangeMessage();
@@ -47,6 +63,7 @@ juce::Result SessionController::open (const juce::File& f)
 
 juce::Result SessionController::save()
 {
+    capturePluginStates();
     auto r = data.save (file);
     if (r.wasOk())
         dirty = false;
@@ -147,6 +164,13 @@ void SessionController::removeTrack (const juce::String& id)
 {
     if (isRecording())
         return;
+
+    if (const auto it = plugins.find (id); it != plugins.end())
+    {
+        for (auto& p : it->second)
+            retire (std::move (p));
+        plugins.erase (it);
+    }
 
     data.tracks.erase (std::remove_if (data.tracks.begin(), data.tracks.end(), [&] (auto& t) { return t.id == id; }),
                        data.tracks.end());
@@ -256,7 +280,16 @@ void SessionController::rebuildEngine()
         auto it = runtimes.find (t.id);
         auto runtime = it != runtimes.end() ? it->second : std::make_shared<TrackRuntime> (runtimeRate);
         next[t.id] = runtime;
-        entries.push_back ({ runtime, getTake (t.id) });
+
+        std::shared_ptr<InsertChain> chain;
+        if (const auto p = plugins.find (t.id); p != plugins.end())
+        {
+            chain = std::make_shared<InsertChain>();
+            for (auto& slot : p->second)
+                if (slot != nullptr)
+                    chain->slots.push_back (slot);
+        }
+        entries.push_back ({ runtime, getTake (t.id), chain });
     }
 
     runtimes.swap (next);
@@ -270,6 +303,156 @@ void SessionController::rebuildEngine()
     engine.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
     engine.setRecordOffset (data.recordOffset);
     engine.setTracks (std::move (entries));
+}
+
+//==============================================================================
+std::shared_ptr<PluginSlot> SessionController::instantiate (const InsertData& i, double rate, juce::String& error)
+{
+    juce::PluginDescription description;
+    const auto xml = juce::parseXML (i.plugin);
+    if (host == nullptr || xml == nullptr || ! description.loadFromXml (*xml))
+    {
+        error = i.name + " couldn't be loaded.";
+        return {};
+    }
+
+    auto slot = host->load (description, rate, error);
+    if (slot != nullptr)
+    {
+        juce::MemoryOutputStream state;
+        if (i.state.isNotEmpty() && juce::Base64::convertFromBase64 (state, i.state))
+            slot->getPlugin().setStateInformation (state.getData(), (int) state.getDataSize());
+
+        slot->bypassed.store (i.bypassed);
+        slot->prepare (rate);                    // settles latency and bypass after the state change
+        slot->takeEdited();
+    }
+    return slot;
+}
+
+void SessionController::loadPlugins()
+{
+    pluginProblems.clear();
+    const auto rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+
+    for (auto& t : data.tracks)
+        for (auto& i : t.inserts)
+        {
+            juce::String error;
+            auto slot = instantiate (i, rate, error);
+            if (slot != nullptr)
+                slot->getPlugin().setPlayHead (&engine.getPlayHead());
+            else
+                pluginProblems.add (error);
+            plugins[t.id].push_back (std::move (slot));
+        }
+}
+
+void SessionController::capturePluginStates()
+{
+    for (auto& t : data.tracks)
+    {
+        const auto it = plugins.find (t.id);
+        for (size_t i = 0; it != plugins.end() && i < t.inserts.size(); ++i)
+            if (auto& slot = it->second[i])
+            {
+                juce::MemoryBlock state;
+                slot->getPlugin().getStateInformation (state);
+                t.inserts[i].state = juce::Base64::toBase64 (state.getData(), state.getSize());
+            }
+    }
+}
+
+void SessionController::retire (std::shared_ptr<PluginSlot> p)
+{
+    if (p != nullptr)
+        retiredPlugins.push_back (std::move (p));
+}
+
+void SessionController::retireAllPlugins()
+{
+    for (auto& [id, slots] : plugins)
+        for (auto& p : slots)
+            retire (std::move (p));
+    plugins.clear();
+}
+
+void SessionController::insertsChanged()
+{
+    rebuildEngine();
+    if (engine.getState() == AudioEngine::State::playing)
+        engine.play (engine.getPosition());        // line the tracks up again for the new latency
+    changed();
+}
+
+std::shared_ptr<PluginSlot> SessionController::getSlot (const juce::String& id, int index) const
+{
+    const auto it = plugins.find (id);
+    return it != plugins.end() && juce::isPositiveAndBelow (index, (int) it->second.size()) ? it->second[(size_t) index] : nullptr;
+}
+
+juce::Result SessionController::addPlugin (const juce::String& id, const juce::PluginDescription& d)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || isRecording())
+        return juce::Result::fail ("Stop recording first.");
+    if ((int) t->inserts.size() >= maxInserts)
+        return juce::Result::fail ("This track already has " + juce::String (maxInserts) + " plugins.");
+
+    InsertData i { d.name, d.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), {}, false };
+    juce::String error;
+    auto slot = instantiate (i, engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0, error);
+    if (slot == nullptr)
+        return juce::Result::fail (error);
+
+    slot->getPlugin().setPlayHead (&engine.getPlayHead());
+    t->inserts.push_back (std::move (i));
+    plugins[id].push_back (std::move (slot));
+    insertsChanged();
+    return juce::Result::ok();
+}
+
+void SessionController::removePlugin (const juce::String& id, int index)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || isRecording() || ! juce::isPositiveAndBelow (index, (int) t->inserts.size()))
+        return;
+
+    auto& slots = plugins[id];
+    retire (std::move (slots[(size_t) index]));
+    slots.erase (slots.begin() + index);
+    t->inserts.erase (t->inserts.begin() + index);
+    insertsChanged();
+}
+
+void SessionController::movePlugin (const juce::String& id, int from, int to)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || isRecording() || from == to || ! juce::isPositiveAndBelow (from, (int) t->inserts.size())
+        || ! juce::isPositiveAndBelow (to, (int) t->inserts.size()))
+        return;
+
+    const auto move = [&] (auto& v)
+    {
+        auto item = std::move (v[(size_t) from]);
+        v.erase (v.begin() + from);
+        v.insert (v.begin() + to, std::move (item));
+    };
+    move (t->inserts);
+    move (plugins[id]);
+    insertsChanged();
+}
+
+void SessionController::setPluginBypassed (const juce::String& id, int index, bool b)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || ! juce::isPositiveAndBelow (index, (int) t->inserts.size()))
+        return;
+
+    t->inserts[(size_t) index].bypassed = b;
+    if (const auto slot = getSlot (id, index))
+        slot->bypassed.store (b);
+    changed();
 }
 
 //==============================================================================
@@ -350,6 +533,7 @@ juce::Result SessionController::record (juce::int64 position)
         newTakes.push_back ({ t.id, std::move (take), latency });
     }
 
+    capturePluginStates();
     if (auto r = data.save (file); r.failed())
         return abandon (r.getErrorMessage());
     if (auto r = journal.save (getJournalFile()); r.failed())
@@ -381,8 +565,27 @@ std::shared_ptr<RecordingTake> SessionController::getTake (const juce::String& i
 
 bool SessionController::poll()
 {
+    // Once ours is the last reference, nobody else can pick it up again.
+    retiredPlugins.erase (std::remove_if (retiredPlugins.begin(), retiredPlugins.end(), [] (auto& p) { return p.use_count() == 1; }),
+                          retiredPlugins.end());
+
+    bool edited = false, latencyChanged = false;
+    for (auto& [id, slots] : plugins)
+        for (auto& p : slots)
+            if (p != nullptr)
+            {
+                edited = p->takeEdited() || edited;
+                if (takes.empty())                       // never shift timing during a recording
+                    latencyChanged = p->refreshLatency() || latencyChanged;
+            }
+
+    if (latencyChanged)
+        insertsChanged();
+    else if (edited && ! dirty)
+        changed();
+
     if (takes.empty())
-        return false;
+        return latencyChanged;
 
     // A full disk can't be fixed by carrying on; stop and keep what was written.
     if (std::any_of (takes.begin(), takes.end(), [] (auto& t) { return t.take->hasWriteFailed(); }))
@@ -413,6 +616,7 @@ bool SessionController::poll()
 
     takes.clear();
     rebuildEngine();
+    capturePluginStates();
 
     if (data.save (file).wasOk())
     {
@@ -433,9 +637,31 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
     const bool anySolo = std::any_of (data.tracks.begin(), data.tracks.end(), [] (auto& t) { return t.solo; });
     auto tracks = std::make_shared<std::vector<OfflineTrack>>();
 
+    capturePluginStates();
+    juce::String problem;
+
     for (auto& t : data.tracks)
-        if (! t.mute && (! anySolo || t.solo))
-            tracks->push_back ({ openClips (t, false), juce::Decibels::decibelsToGain (t.gainDb, -80.0f), t.pan, t.stereo });
+    {
+        if (t.mute || (anySolo && ! t.solo))
+            continue;
+
+        // The export gets its own copy of every plugin, so playback can carry on undisturbed.
+        InsertChain chain;
+        for (size_t i = 0; i < t.inserts.size(); ++i)
+            if (getSlot (t.id, (int) i) != nullptr)
+            {
+                juce::String error;
+                if (auto slot = instantiate (t.inserts[i], data.sampleRate, error))
+                    chain.slots.push_back (std::move (slot));
+                else
+                    problem = error;
+            }
+
+        tracks->push_back ({ openClips (t, false), juce::Decibels::decibelsToGain (t.gainDb, -80.0f), t.pan, t.stereo, std::move (chain) });
+    }
+
+    if (problem.isNotEmpty())
+        return [problem] (const std::function<bool (double)>&) { return juce::Result::fail ("The export needs a second copy of each plugin. " + problem); };
 
     return [tracks, dest, bitDepth, length = data.getLength(), rate = data.sampleRate,
             master = juce::Decibels::decibelsToGain (data.masterDb, -80.0f)] (const std::function<bool (double)>& progress)
