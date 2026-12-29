@@ -16,6 +16,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SourceDir=..\..
+SetupIconFile=Resources\Icon\StudioForgePro.ico
 OutputDir=.
 OutputBaseFilename=StudioForgePro-Windows-Setup
 
@@ -33,6 +34,7 @@ Name: "{autodesktop}\StudioForge Pro"; Filename: "{app}\StudioForge Pro.exe"; Ta
 [Registry]
 Root: HKA; Subkey: "Software\Classes\.sforge"; ValueType: string; ValueData: "StudioForgePro.Session"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\StudioForgePro.Session"; ValueType: string; ValueData: "StudioForge Pro Session"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\StudioForgePro.Session\DefaultIcon"; ValueType: string; ValueData: """{app}\StudioForge Pro.exe"",0"
 Root: HKA; Subkey: "Software\Classes\StudioForgePro.Session\shell\open\command"; ValueType: string; ValueData: """{app}\StudioForge Pro.exe"" ""%1"""
 
 [Run]

@@ -1,3 +1,5 @@
+<img src="Resources/Icon/icon-big.png" width="128" alt="">
+
 # StudioForge Pro
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.

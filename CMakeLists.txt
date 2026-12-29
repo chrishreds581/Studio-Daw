@@ -52,6 +52,8 @@ juce_add_gui_app(StudioForgePro
     COMPANY_NAME "StudioForge"
     BUNDLE_ID com.studioforge.studioforgepro
     DOCUMENT_EXTENSIONS sforge
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icon/icon-big.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icon/icon-small.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "StudioForge Pro records audio from your interface and microphones."
     HARDENED_RUNTIME_ENABLED TRUE
