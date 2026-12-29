@@ -43,6 +43,9 @@ private:
     void seek (double seconds);
     void zoom (double factor, double anchorSeconds);
     void viewChanged();
+    void setMixView (bool);
+    void moveTransport();
+    bool isTransportOnTop() const { return settings.getBoolValue ("transportOnTop", false); }
     void rebuildRows();
     void refreshRows();
     void report (const juce::Result&);
@@ -60,9 +63,10 @@ private:
     TimelineView view;
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, addTrackButton { "+ Add Track" };
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Add Track" };
     juce::TextButton zoomOut { "-" }, zoomIn { "+" };
     juce::DrawableButton rewind { "Return to start", juce::DrawableButton::ImageOnButtonBackground },
+                         moveButton { "Move transport", juce::DrawableButton::ImageOnButtonBackground },
                          stopButton { "Stop", juce::DrawableButton::ImageOnButtonBackground },
                          playButton { "Play", juce::DrawableButton::ImageOnButtonBackground },
                          recordButton { "Record", juce::DrawableButton::ImageOnButtonBackground };
@@ -79,5 +83,7 @@ private:
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
     int ticks = 0;
+    bool mixView = false;
+    juce::Rectangle<int> transportArea;
 };
 } // namespace sf

@@ -118,6 +118,11 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     });
     consoleButton.setClickingTogglesState (true);
     consoleButton.setToggleState (settings.getBoolValue ("showConsole", true), juce::dontSendNotification);
+    button (arrangeTab, "Tracks and clips (F2)", [this] { setMixView (false); });
+    button (mixTab,     "Full-window mixer (F3)", [this] { setMixView (true); });
+    arrangeTab.setConnectedEdges (juce::Button::ConnectedOnRight);
+    mixTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    button (moveButton, "Move the transport to the top or bottom", [this] { moveTransport(); });
     button (addTrackButton, "Add an audio track", [this] { session.addTrack(); });
     button (zoomOut,        "Zoom out", [this] { zoom (0.7, getPlayheadSeconds()); });
     button (zoomIn,         "Zoom in", [this] { zoom (1.0 / 0.7, getPlayheadSeconds()); });
@@ -129,18 +134,21 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     juce::Path path;
     path.addRectangle (0, 0, 3, 20);
     path.addTriangle (20, 0, 20, 20, 4, 10);
-    setIcon (rewind, path, colours::text, colours::text);
+    const auto symbol = colours::text.darker (0.25f);
+    setIcon (rewind, path, symbol, symbol);
     path.clear();
     path.addRectangle (0, 0, 20, 20);
-    setIcon (stopButton, path, colours::text, colours::text);
+    setIcon (stopButton, path, symbol, symbol);
     path.clear();
     path.addTriangle (0, 0, 0, 20, 18, 10);
-    setIcon (playButton, path, colours::text, colours::outline);
+    setIcon (playButton, path, symbol, colours::accent.brighter (0.5f));
     path.clear();
     path.addEllipse (0, 0, 20, 20);
     setIcon (recordButton, path, colours::record, colours::text);
     recordButton.setColour (juce::TextButton::buttonOnColourId, colours::record);
-    playButton.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    for (auto* b : { &rewind, &stopButton, &playButton, &recordButton, &moveButton })
+        b->setColour (juce::TextButton::buttonColourId, colours::lane);
+    playButton.setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (1.6f));
 
     clock.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 25.0f, juce::Font::bold));
     clock.setColour (juce::Label::textColourId, colours::text);
@@ -178,6 +186,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     else
         session.createNew (makeUntitledFile());
 
+    mixView = settings.getBoolValue ("mixView", false);
     setSize (1280, 760);
     startTimerHz (30);
 
@@ -408,6 +417,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
     using K = juce::KeyPress;
     if (k == K (K::spaceKey))                                    { togglePlay(); return true; }
+    if (k == K (K::F2Key))                                       { setMixView (false); return true; }
+    if (k == K (K::F3Key))                                       { setMixView (true); return true; }
     if (k == K (K::returnKey))                                   { seek (0.0); return true; }
     if (k == K ('r'))                                            { toggleRecord(); return true; }
     if (k == K ('s', juce::ModifierKeys::commandModifier, 0))    { save(); return true; }
@@ -464,6 +475,21 @@ void MainComponent::viewChanged()
     rowHolder.repaint();
 }
 
+void MainComponent::setMixView (bool mix)
+{
+    mixView = mix;
+    settings.setValue ("mixView", mix);
+    resized();
+    repaint();
+}
+
+void MainComponent::moveTransport()
+{
+    settings.setValue ("transportOnTop", ! isTransportOnTop());
+    resized();
+    repaint();
+}
+
 //==============================================================================
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
@@ -501,7 +527,7 @@ void MainComponent::refreshRows()
         r->refresh (inputNames, session.isRecording());
     console.refresh (inputNames, session.isRecording());
 
-    emptyLabel.setVisible (rows.empty());
+    emptyLabel.setVisible (rows.empty() && ! mixView);
 }
 
 void MainComponent::rebuildRows()
@@ -607,9 +633,10 @@ void MainComponent::paint (juce::Graphics& g)
     g.fillAll (colours::background);
     g.setColour (colours::panel);
     g.fillRect (0, 0, getWidth(), toolbarHeight - 2);
-    g.fillRect (0, toolbarHeight, TrackRow::headerWidth, 28);
+    if (! mixView)
+        g.fillRect (0, ruler.getY(), TrackRow::headerWidth, 28);
     g.setColour (colours::panelLight);
-    g.fillRect (0, getHeight() - transportHeight + 2, getWidth(), transportHeight - 2);
+    g.fillRect (transportArea);
 }
 
 void MainComponent::resized()
@@ -626,10 +653,26 @@ void MainComponent::resized()
     audioButton.setBounds (top.removeFromRight (112));
     top.removeFromRight (3);
     consoleButton.setBounds (top.removeFromRight (76));
+    top.removeFromLeft (14);
+    arrangeTab.setBounds (top.removeFromLeft (76));
+    mixTab.setBounds (top.removeFromLeft (76));
+    arrangeTab.setToggleState (! mixView, juce::dontSendNotification);
+    mixTab.setToggleState (mixView, juce::dontSendNotification);
+    top.removeFromLeft (14);
+    if (mixView)
+        addTrackButton.setBounds (top.removeFromLeft (104));
     titleLabel.setBounds (top);
 
-    // Transport, centred along the bottom
-    auto bar = r.removeFromBottom (transportHeight).withTrimmedTop (2).reduced (12, 9);
+    // Transport, along the top or bottom
+    const bool onTop = isTransportOnTop();
+    transportArea = onTop ? r.removeFromTop (transportHeight).withTrimmedBottom (2)
+                          : r.removeFromBottom (transportHeight).withTrimmedTop (2);
+    auto bar = transportArea.reduced (12, 9);
+    juce::Path arrow;
+    onTop ? arrow.addTriangle (0, 0, 20, 0, 10, 14) : arrow.addTriangle (0, 14, 20, 14, 10, 0);
+    setIcon (moveButton, arrow, colours::dimText, colours::dimText);
+    moveButton.setBounds (bar.removeFromRight (34).withSizeKeepingCentre (34, 28));
+    bar.removeFromRight (8);
     auto centre = bar.withSizeKeepingCentre (4 * 48 + 12 + 190, bar.getHeight());
     auto left = bar.withRight (centre.getX() - 12);
     auto right = bar.withLeft (centre.getRight() + 24);
@@ -641,7 +684,19 @@ void MainComponent::resized()
     statsLabel.setBounds (left);
     masterMeter.setBounds (right.withSizeKeepingCentre (right.getWidth(), 14));
 
-    console.setVisible (consoleButton.getToggleState());
+    consoleButton.setVisible (! mixView);          // the Mix tab always shows it
+    console.setVisible (mixView || consoleButton.getToggleState());
+    console.setLarge (mixView);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &viewport, &ruler, &scroll, &zoomIn, &zoomOut })
+        c->setVisible (! mixView);
+    emptyLabel.setVisible (rows.empty() && ! mixView);
+
+    if (mixView)
+    {
+        console.setBounds (r);
+        return;
+    }
+
     if (console.isVisible())
         console.setBounds (r.removeFromBottom (juce::jmin (consoleHeight, r.getHeight() - 170)).withTrimmedTop (3));
 

@@ -12,6 +12,8 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
 - A console with level, pan, mute, solo, input monitoring and metering per track, plus a master fader
 - Core Audio on macOS; ASIO and WASAPI on Windows
+- A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
+- A transport bar you can keep at the top or bottom
 - Recovery when an interface is unplugged, and recovery of takes after a crash
 - Sessions that save, reopen and copy with their audio; mix export to WAV
 

@@ -49,7 +49,6 @@ private:
 class ChannelStrip final : public TrackControls
 {
 public:
-    static constexpr int width = 96;
     ChannelStrip (SessionController& s, juce::String trackId, int index);
     void refresh (const juce::StringArray& inputNames, bool recording) override;
     void paint (juce::Graphics&) override;
@@ -63,6 +62,8 @@ class Console final : public juce::Component
 public:
     explicit Console (SessionController&);
     void rebuild();
+    /** Wider strips, for the full-window Mix view. */
+    void setLarge (bool);
     void refresh (const juce::StringArray& inputNames, bool recording);
     void showLevels (const std::vector<Peaks>& tracks, Peaks master);
     void paint (juce::Graphics&) override;
@@ -70,6 +71,7 @@ public:
 
 private:
     static constexpr int masterWidth = 112;
+    int stripWidth = 96;
     SessionController& session;
     juce::Viewport viewport;
     juce::Component holder;

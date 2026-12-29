@@ -265,6 +265,12 @@ void Console::rebuild()
     resized();
 }
 
+void Console::setLarge (bool large)
+{
+    stripWidth = large ? 120 : 96;
+    resized();
+}
+
 void Console::refresh (const juce::StringArray& inputs, bool recording)
 {
     master.setValue (session.getData().masterDb, juce::dontSendNotification);
@@ -302,9 +308,9 @@ void Console::resized()
     master.setBounds (m);
 
     viewport.setBounds (r);
-    const int total = (int) strips.size() * ChannelStrip::width;
+    const int total = (int) strips.size() * stripWidth;
     holder.setSize (juce::jmax (1, total), r.getHeight() - (total > r.getWidth() ? viewport.getScrollBarThickness() : 0));
     for (size_t i = 0; i < strips.size(); ++i)
-        strips[i]->setBounds ((int) i * ChannelStrip::width, 0, ChannelStrip::width, holder.getHeight());
+        strips[i]->setBounds ((int) i * stripWidth, 0, stripWidth, holder.getHeight());
 }
 } // namespace sf
