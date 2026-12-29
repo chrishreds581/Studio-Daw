@@ -1,6 +1,6 @@
 <img src="Resources/Icon/icon-big.png" width="128" alt="">
 
-# StudioForge Pro
+# 581
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
@@ -25,8 +25,8 @@ Open the newest successful run under **Actions > Build** and download:
 
 | Artifact | Contents |
 |---|---|
-| `StudioForgePro-macOS-Release` | DMG for Intel and Apple Silicon |
-| `StudioForgePro-Windows-Release` | Installer and portable zip |
+| `581-macOS-Release` | DMG for Intel and Apple Silicon |
+| `581-Windows-Release` | Installer and portable zip |
 | `...-Debug` | Debug builds for troubleshooting |
 
 These builds aren't signed with a paid developer certificate, so macOS and Windows warn on first launch. [Documentation/BUILDING.md](Documentation/BUILDING.md#first-launch) explains how to open them.
@@ -37,7 +37,7 @@ These builds aren't signed with a paid developer certificate, so macOS and Windo
 2. Click **+ Add Track**, choose its input, and press **R** on the track.
 3. Press record. Space stops, and Space again plays.
 
-To hear yourself through StudioForge, press **I** on the track. Use headphones.
+To hear yourself through 581, press **I** on the track. Use headphones.
 
 ## Documentation
 

@@ -3,16 +3,16 @@
 class StudioForgeApplication final : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override       { return "StudioForge Pro"; }
+    const juce::String getApplicationName() override       { return "581"; }
     const juce::String getApplicationVersion() override    { return JUCE_APPLICATION_VERSION_STRING; }
     bool moreThanOneInstanceAllowed() override             { return false; }
 
     void initialise (const juce::String& commandLine) override
     {
         juce::PropertiesFile::Options o;
-        o.applicationName = "StudioForge Pro";
+        o.applicationName = "581";
         o.filenameSuffix = ".settings";
-        o.folderName = "StudioForge Pro";
+        o.folderName = "581";
         o.osxLibrarySubFolder = "Application Support";
         properties.setStorageParameters (o);
 
@@ -49,7 +49,7 @@ private:
     struct Window final : public juce::DocumentWindow
     {
         explicit Window (juce::PropertiesFile& settings)
-            : DocumentWindow ("StudioForge Pro", sf::colours::background, allButtons),
+            : DocumentWindow ("581", sf::colours::background, allButtons),
               content (new sf::MainComponent (settings))
         {
             setUsingNativeTitleBar (true);

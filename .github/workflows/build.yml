@@ -54,11 +54,11 @@ jobs:
       - name: Test (Apple Silicon)
         run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --timeout 600
       - name: Package DMG
-        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/${{ matrix.config }}/StudioForge Pro.app" "StudioForgePro-macOS-${{ matrix.config }}.dmg"
+        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/${{ matrix.config }}/581.app" "581-macOS-${{ matrix.config }}.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: StudioForgePro-macOS-${{ matrix.config }}
-          path: StudioForgePro-macOS-${{ matrix.config }}.dmg
+          name: 581-macOS-${{ matrix.config }}
+          path: 581-macOS-${{ matrix.config }}.dmg
           if-no-files-found: error
       - name: Keep the tests for the Intel job
         if: matrix.config == 'Release'
@@ -103,8 +103,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory portable | Out-Null
-          Copy-Item "build/StudioForgePro_artefacts/${{ matrix.config }}/StudioForge Pro.exe", LICENSES.md portable
-          Compress-Archive portable/* "StudioForgePro-Windows-${{ matrix.config }}-Portable.zip"
+          Copy-Item "build/StudioForgePro_artefacts/${{ matrix.config }}/581.exe", LICENSES.md portable
+          Compress-Archive portable/* "581-Windows-${{ matrix.config }}-Portable.zip"
       - name: Package installer
         if: matrix.config == 'Release'
         shell: pwsh
@@ -115,8 +115,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: StudioForgePro-Windows-${{ matrix.config }}
+          name: 581-Windows-${{ matrix.config }}
           path: |
-            StudioForgePro-Windows-*.zip
-            StudioForgePro-Windows-*.exe
+            581-Windows-*.zip
+            581-Windows-*.exe
           if-no-files-found: error

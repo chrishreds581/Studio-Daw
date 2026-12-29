@@ -41,7 +41,7 @@ Every playback chunk carries its timeline position and a generation number. A se
 
 ## Sample rates
 
-A session takes the device's rate at its first recording. If the device later runs at another rate, StudioForge asks it to switch, and otherwise refuses to play and says why. It never resamples silently. High-quality conversion comes with audio import in Milestone 2.
+A session takes the device's rate at its first recording. If the device later runs at another rate, 581 asks it to switch, and otherwise refuses to play and says why. It never resamples silently. High-quality conversion comes with audio import in Milestone 2.
 
 ## Session format
 

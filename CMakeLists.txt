@@ -48,14 +48,14 @@ set(SF_CORE_SOURCES
 
 # --- Application -------------------------------------------------------------
 juce_add_gui_app(StudioForgePro
-    PRODUCT_NAME "StudioForge Pro"
-    COMPANY_NAME "StudioForge"
+    PRODUCT_NAME "581"
+    COMPANY_NAME "581"
     BUNDLE_ID com.studioforge.studioforgepro
     DOCUMENT_EXTENSIONS sforge
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icon/icon-big.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icon/icon-small.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "StudioForge Pro records audio from your interface and microphones."
+    MICROPHONE_PERMISSION_TEXT "581 records audio from your interface and microphones."
     HARDENED_RUNTIME_ENABLED TRUE
     HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input)
 

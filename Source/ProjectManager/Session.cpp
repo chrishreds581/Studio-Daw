@@ -4,6 +4,9 @@ namespace sf
 {
 using juce::var;
 
+// Identifies the file format. It keeps the app's first name so that older sessions still open.
+static constexpr auto formatName = "StudioForge Pro";
+
 static juce::Result writeJson (const juce::File& file, const var& v)
 {
     if (auto r = file.getParentDirectory().createDirectory(); r.failed())
@@ -65,7 +68,7 @@ var SessionData::toVar() const
     }
 
     auto* o = new juce::DynamicObject();
-    o->setProperty ("application", "StudioForge Pro");
+    o->setProperty ("application", formatName);
     o->setProperty ("formatVersion", formatVersion);
     o->setProperty ("sampleRate", sampleRate);
     o->setProperty ("masterDb", masterDb);
@@ -77,11 +80,11 @@ var SessionData::toVar() const
 
 juce::Result SessionData::fromVar (const var& v, SessionData& result)
 {
-    if (v["application"].toString() != "StudioForge Pro" || ! v["tracks"].isArray())
-        return juce::Result::fail ("This isn't a StudioForge Pro session.");
+    if (v["application"].toString() != formatName || ! v["tracks"].isArray())
+        return juce::Result::fail ("This isn't a 581 session.");
 
     if ((int) v["formatVersion"] > formatVersion)
-        return juce::Result::fail ("This session was saved by a newer version of StudioForge Pro.");
+        return juce::Result::fail ("This session was saved by a newer version of 581.");
 
     SessionData s;
     s.sampleRate   = (double) v["sampleRate"];

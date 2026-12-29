@@ -211,7 +211,7 @@ juce::File MainComponent::makeUntitledFile()
 {
     const auto name = "Untitled " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S");
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-             .getChildFile ("StudioForge Pro").getChildFile (name).getChildFile (name + ".sforge");
+             .getChildFile ("581").getChildFile (name).getChildFile (name + ".sforge");
 }
 
 double MainComponent::getRate() const
@@ -230,7 +230,7 @@ void MainComponent::showMessage (const juce::String& title, const juce::String& 
 void MainComponent::report (const juce::Result& r)
 {
     if (r.failed())
-        showMessage ("StudioForge Pro", r.getErrorMessage());
+        showMessage ("581", r.getErrorMessage());
 }
 
 void MainComponent::confirmClose (std::function<void()> proceed)
@@ -295,7 +295,7 @@ void MainComponent::openSession (const juce::File& f)
 
     if (const int n = session.getNumRecoveredTakes(); n > 0)
         showMessage ("Recording recovered", juce::String (n) + (n == 1 ? " take was" : " takes were")
-                     + " still being recorded when StudioForge Pro last closed. The audio has been restored.");
+                     + " still being recorded when 581 last closed. The audio has been restored.");
     else if (! session.getMissingFiles().isEmpty())
         showMessage ("Missing audio", "These files weren't found in the session's Audio folder:\n\n"
                      + session.getMissingFiles().joinIntoString ("\n"));

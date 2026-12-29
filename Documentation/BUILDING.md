@@ -10,7 +10,7 @@ Needs Xcode and CMake 3.22 or newer.
 cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
-Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/StudioForge Pro.app" StudioForgePro.dmg
+Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581.dmg
 ```
 
 ## Windows
@@ -44,3 +44,7 @@ The downloads aren't signed with a paid Apple or Microsoft certificate.
 - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
 
 With an Apple Developer ID, set `SIGN_IDENTITY` before running `make-dmg.sh`, then notarise the DMG with `xcrun notarytool`.
+
+## Names in the source
+
+The app was first called StudioForge Pro. Build targets, the session file extension (`.sforge`) and the format name inside session files keep that name, so existing sessions still open.
