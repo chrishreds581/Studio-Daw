@@ -4,7 +4,7 @@ A feature is listed as done only when it is implemented and tested.
 
 | | Milestone | State |
 |---|---|---|
-| 1 | Audio engine, devices, basic recording | Implemented; automated tests pass; hardware check outstanding |
+| 1 | Audio engine, devices, basic recording | Implemented; automated tests pass on Windows and Linux; macOS run and hardware check outstanding |
 | 2 | Multitrack arrangement and waveform editing | Next |
 | 3 | Mixer and routing | Console with basic channel strips; no inserts, sends or buses |
 | 4 | VST3 hosting | Not started |

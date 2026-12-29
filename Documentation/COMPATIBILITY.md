@@ -4,8 +4,8 @@
 
 | System | Processor | Automated tests | Hands-on with an interface |
 |---|---|---|---|
-| macOS 15 | Apple Silicon | Every build | Not yet |
-| macOS 15 | Intel | Every build | Not yet |
+| macOS 15 | Apple Silicon | Set up; **no completed run yet** | Not yet |
+| macOS 15 | Intel | Set up; **no completed run yet** | Not yet |
 | macOS 10.13 to 14 | Intel, Apple Silicon | **Not tested.** The build targets 10.13 and newer | Not yet |
 | Windows Server 2022 (same family as Windows 10 and 11) | x64 | Every build | Not yet |
 | Windows 10 (1607 or newer), Windows 11 | x64 | **Not tested directly** | Not yet |
