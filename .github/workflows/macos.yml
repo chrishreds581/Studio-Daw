@@ -24,31 +24,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Intel,         runner: macos-15-intel }
-          - { name: Apple Silicon, runner: macos-15 }
+          - { name: Intel,         runner: macos-15-intel, target: '10.13', suffix: '' }
+          - { name: Apple Silicon, runner: macos-15,       target: '10.13', suffix: '' }
+          # An extra chance of a machine. Its newer Xcode doesn't support targets this old, so it gets its own download.
+          - { name: macOS 26,      runner: macos-26,       target: '11.0',  suffix: '-macOS11-or-newer' }
     steps:
       - uses: actions/checkout@v4
       - name: Build
         run: |
           uname -m && sw_vers && xcodebuild -version
-          cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=${{ matrix.target }}
           cmake --build build --config Release -- -quiet
       - name: Test on this machine
         run: ctest --test-dir build -C Release --output-on-failure --timeout 600
       - name: Package DMG
-        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581-macOS-Release.dmg
+        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581-macOS-Release${{ matrix.suffix }}.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: 581-macOS-Release
-          path: 581-macOS-Release.dmg
+          name: 581-macOS-Release${{ matrix.suffix }}
+          path: 581-macOS-Release${{ matrix.suffix }}.dmg
           if-no-files-found: error
           overwrite: true
       - name: Debug build
         run: |
           cmake --build build --config Debug --target StudioForgePro -- -quiet
-          Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Debug/581.app" 581-macOS-Debug.dmg
+          Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Debug/581.app" 581-macOS-Debug${{ matrix.suffix }}.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: 581-macOS-Debug
-          path: 581-macOS-Debug.dmg
+          name: 581-macOS-Debug${{ matrix.suffix }}
+          path: 581-macOS-Debug${{ matrix.suffix }}.dmg
           overwrite: true
