@@ -58,6 +58,8 @@ var SessionData::toVar() const
         o->setProperty ("monitor", t.monitor);
         o->setProperty ("stereo", t.stereo);
         o->setProperty ("inputChannel", t.inputChannel);
+        if (t.colour != 0)
+            o->setProperty ("colour", juce::String::toHexString ((juce::int64) t.colour));
         o->setProperty ("clips", clipList);
         trackList.add (var (o));
     }
@@ -103,6 +105,8 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
         t.monitor      = (bool) tv["monitor"];
         t.stereo       = (bool) tv["stereo"];
         t.inputChannel = juce::jmax (0, (int) tv["inputChannel"]);
+
+        t.colour       = (juce::uint32) tv["colour"].toString().getHexValue64();
 
         if (t.id.isEmpty())
             t.id = juce::Uuid().toString();

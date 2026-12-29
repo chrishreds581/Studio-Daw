@@ -16,6 +16,7 @@ struct TrackData
     float gainDb = 0.0f, pan = 0.0f;
     bool mute = false, solo = false, arm = false, monitor = false, stereo = false;
     int inputChannel = 0;
+    juce::uint32 colour = 0;           // ARGB; 0 means the theme chooses
     std::vector<ClipData> clips;
 };
 

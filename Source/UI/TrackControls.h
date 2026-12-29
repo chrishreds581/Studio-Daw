@@ -7,7 +7,7 @@ namespace sf
 {
 /** The controls a track shows in both the arrangement and the console.
     Each edit goes to the session, which updates every view of the track. */
-class TrackControls : public juce::Component
+class TrackControls : public juce::Component, private juce::ChangeListener
 {
 public:
     TrackControls (SessionController&, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle);
@@ -16,15 +16,19 @@ public:
     void showLevels (Peaks p) { meter.update (p); }
     const juce::String& getTrackId() const { return id; }
 
+    ~TrackControls() override;
+
     static void setUpFader (juce::Slider&, juce::Slider::SliderStyle);
 
 protected:
     void showMenu();
+    /** Opens the menu for a right-click anywhere on the controls, including the name. Returns true if handled. */
+    bool handledByMenu (const juce::MouseEvent&);
 
     SessionController& session;
     const juce::String id;
     const int number;
-    const juce::Colour colour;
+    juce::Colour colour;
 
     juce::Label name;
     juce::TextButton arm { "R" }, monitor { "I" }, mute { "M" }, solo { "S" };
@@ -33,7 +37,11 @@ protected:
     LevelMeter meter { true };
 
 private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void chooseCustomColour();
+    void setColourTo (juce::Colour);
     juce::StringArray shownInputs;
+    juce::Component::SafePointer<juce::ColourSelector> colourPicker;
     bool locked = false;
 };
 
@@ -43,9 +51,10 @@ class ChannelStrip final : public TrackControls
 public:
     static constexpr int width = 96;
     ChannelStrip (SessionController& s, juce::String trackId, int index);
+    void refresh (const juce::StringArray& inputNames, bool recording) override;
     void paint (juce::Graphics&) override;
     void resized() override;
-    void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) showMenu(); }
+    void mouseDown (const juce::MouseEvent& e) override { handledByMenu (e); }
 };
 
 /** The console: a strip per track, and the master fader on the right. */

@@ -21,8 +21,9 @@ TrackControls::TrackControls (SessionController& s, juce::String trackId, int in
     : session (s), id (std::move (trackId)), number (index + 1), colour (colours::forTrack (index))
 {
     name.setEditable (false, true);
-    name.setTooltip ("Double-click to rename. Right-click the track for more.");
+    name.setTooltip ("Double-click to rename. Right-click for colour and more.");
     name.setMinimumHorizontalScale (0.8f);
+    name.addMouseListener (this, false);
     name.onTextChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.name = name.getText(); }); };
 
     const auto toggle = [this] (juce::TextButton& b, juce::Colour on, const char* tip, bool TrackData::* member)
@@ -88,6 +89,10 @@ void TrackControls::refresh (const juce::StringArray& inputs, bool recording)
 
     constexpr auto quiet = juce::dontSendNotification;
 
+    colour = t->colour != 0 ? juce::Colour (t->colour) : colours::forTrack (number - 1);
+    gain.setColour (juce::Slider::trackColourId, colour);
+    pan.setColour (juce::Slider::trackColourId, colour);
+
     if (inputs != shownInputs)
     {
         shownInputs = inputs;
@@ -118,6 +123,41 @@ void TrackControls::refresh (const juce::StringArray& inputs, bool recording)
     repaint();
 }
 
+TrackControls::~TrackControls()
+{
+    if (colourPicker != nullptr)
+        colourPicker->removeChangeListener (this);
+}
+
+void TrackControls::setColourTo (juce::Colour c)
+{
+    session.editTrack (id, [c] (TrackData& t) { t.colour = c.withAlpha (1.0f).getARGB(); });
+}
+
+void TrackControls::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    if (colourPicker != nullptr)
+        setColourTo (colourPicker->getCurrentColour());
+}
+
+void TrackControls::chooseCustomColour()
+{
+    using Selector = juce::ColourSelector;
+    auto selector = std::make_unique<Selector> (Selector::showColourAtTop | Selector::editableColour | Selector::showSliders | Selector::showColourspace);
+    selector->setSize (280, 320);
+    selector->setCurrentColour (colour, juce::dontSendNotification);
+    selector->addChangeListener (this);
+    colourPicker = selector.get();
+    juce::CallOutBox::launchAsynchronously (std::move (selector), name.getScreenBounds(), nullptr);
+}
+
+bool TrackControls::handledByMenu (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        showMenu();
+    return e.mods.isPopupMenu() || e.eventComponent != this;
+}
+
 void TrackControls::showMenu()
 {
     if (locked)
@@ -125,6 +165,23 @@ void TrackControls::showMenu()
 
     juce::PopupMenu m;
     m.addItem ("Rename", [this] { name.showEditor(); });
+
+    juce::PopupMenu shades;
+    static const char* names[] = { "Red", "Pink", "Purple", "Indigo", "Blue", "Teal", "Green", "Lime", "Yellow", "Orange", "Rust", "Grey" };
+    static_assert (std::size (names) == colours::numTrackColours);
+    for (int i = 0; i < colours::numTrackColours; ++i)
+    {
+        auto swatch = std::make_unique<juce::DrawableRectangle>();
+        swatch->setRectangle (juce::Rectangle<float> (16.0f, 16.0f));
+        swatch->setFill (colours::forTrack (i));
+        juce::PopupMenu::Item item (names[i]);
+        item.setImage (std::move (swatch));
+        item.setAction ([this, i] { setColourTo (colours::forTrack (i)); });
+        shades.addItem (std::move (item));
+    }
+    shades.addSeparator();
+    shades.addItem ("Custom...", [this] { chooseCustomColour(); });
+    m.addSubMenu ("Colour", shades);
     m.addSeparator();
     // Removing the track deletes this component, so run it after the menu has unwound.
     m.addItem ("Remove track (audio files are kept)", [&s = session, trackId = id]
@@ -140,6 +197,12 @@ ChannelStrip::ChannelStrip (SessionController& s, juce::String trackId, int inde
     name.setJustificationType (juce::Justification::centred);
     name.setFont (juce::FontOptions (12.5f, juce::Font::bold));
     name.setColour (juce::Label::textColourId, colours::outline);
+}
+
+void ChannelStrip::refresh (const juce::StringArray& inputs, bool recording)
+{
+    TrackControls::refresh (inputs, recording);
+    name.setColour (juce::Label::textColourId, colour.contrasting (0.95f));
 }
 
 void ChannelStrip::paint (juce::Graphics& g)

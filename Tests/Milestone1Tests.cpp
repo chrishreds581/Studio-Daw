@@ -440,7 +440,7 @@ private:
         Rig rig;
         const auto id = rig.addTrackWithSignal (50000);
         rig.session.editTrack (id, [] (TrackData& t) { t.name = juce::String::fromUTF8 ("Gu\xc3\xadtar \"lead\""); t.gainDb = -3.5f;
-                                                       t.pan = 0.25f; t.monitor = true; t.inputChannel = 3; });
+                                                       t.pan = 0.25f; t.monitor = true; t.inputChannel = 3; t.colour = 0xffe03a5a; });
         rig.session.setMasterDb (-1.5f);
         rig.session.setRecordOffset (-17);
         rig.session.setBitDepth (24);
@@ -453,6 +453,7 @@ private:
         expect (other.open (rig.folder.getChildFile ("Copy").getChildFile ("Copy.sforge")).wasOk());
         expectEquals (juce::JSON::toString (other.getData().toVar()), before);
         expect (other.getMissingFiles().isEmpty());
+        expect (other.getData().tracks.at (0).colour == 0xffe03a5a);
 
         other.getAudioFolder().getChildFile ("signal0.wav").deleteFile();
         expect (other.open (other.getFile()).wasOk());

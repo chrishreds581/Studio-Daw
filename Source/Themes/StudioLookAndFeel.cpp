@@ -4,8 +4,8 @@ namespace sf
 {
 juce::Colour colours::forTrack (int index)
 {
-    static const juce::uint32 palette[] = { 0xff4c9fe0, 0xffe0724c, 0xff52b788, 0xffb57be0, 0xffe0b64c,
-                                            0xff4cc3c9, 0xffe0608f, 0xff8fb84a, 0xff7a86e8, 0xffc98d5e };
+    static const juce::uint32 palette[numTrackColours] = { 0xffe8384f, 0xffdd4a9c, 0xff9a55e0, 0xff5b6cf0, 0xff2f93ea, 0xff17a9b8,
+                                                           0xff1fae7c, 0xff6cc04a, 0xffd9b92e, 0xffee8a2f, 0xffe0603a, 0xff8d97a3 };
     return juce::Colour (palette[(size_t) juce::jmax (0, index) % std::size (palette)]);
 }
 
@@ -89,10 +89,10 @@ void StudioLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w
         g.setColour (juce::Colours::black.withAlpha (0.12f));
         g.fillRoundedRectangle (cap.expanded ((float) i * 0.8f).translated (0, 2.0f + (float) i * 0.5f), 4.0f);
     }
-    juce::ColourGradient body (juce::Colour (0xff8b97a3), 0, cap.getY(), juce::Colour (0xff4a545f), 0, cap.getBottom(), false);
-    body.addColour (0.40, juce::Colour (0xff6b7682));
-    body.addColour (0.50, juce::Colour (0xff3a434c));
-    body.addColour (0.60, juce::Colour (0xff75818d));
+    juce::ColourGradient body (juce::Colour (0xff9a9ea4), 0, cap.getY(), juce::Colour (0xff54585e), 0, cap.getBottom(), false);
+    body.addColour (0.40, juce::Colour (0xff777b81));
+    body.addColour (0.50, juce::Colour (0xff3c3f44));
+    body.addColour (0.60, juce::Colour (0xff82868c));
     g.setGradientFill (body);
     g.fillRoundedRectangle (cap, 3.0f);
     g.setColour (juce::Colours::white.withAlpha (0.25f));
@@ -120,7 +120,7 @@ void StudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     arc (juce::jmin (centre, angle), juce::jmax (centre, angle), s.findColour (juce::Slider::trackColourId));
 
     const auto knob = r.reduced (4.0f);
-    g.setGradientFill ({ juce::Colour (0xff66727e), 0, knob.getY(), juce::Colour (0xff3a434c), 0, knob.getBottom(), false });
+    g.setGradientFill ({ juce::Colour (0xff70747a), 0, knob.getY(), juce::Colour (0xff3c3f44), 0, knob.getBottom(), false });
     g.fillEllipse (knob);
 
     juce::Path pointer;

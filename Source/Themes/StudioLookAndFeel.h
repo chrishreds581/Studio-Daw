@@ -5,17 +5,18 @@ namespace sf
 {
 namespace colours
 {
-    const juce::Colour background { 0xff161a1f }, lane { 0xff1c2127 }, laneAlt { 0xff20262d },
-                       panel { 0xff272e36 }, panelLight { 0xff343d47 }, control { 0xff3f4954 },
-                       field { 0xff12161a }, outline { 0xff0c0f12 }, text { 0xffe4e9ee }, dimText { 0xff8f9ba8 },
-                       accent { 0xff3fa7f0 }, record { 0xfff0474d }, solo { 0xfff2c53d },
-                       mute { 0xfff08a3c }, monitor { 0xff35b8e0 }, meterLow { 0xff3ccf91 };
+    const juce::Colour background { 0xff121315 }, lane { 0xff18191c }, laneAlt { 0xff1d1f22 },
+                       panel { 0xff26282c }, panelLight { 0xff303338 }, control { 0xff3d4147 },
+                       field { 0xff0e0f11 }, outline { 0xff08090a }, text { 0xffeceef0 }, dimText { 0xff969ba2 },
+                       accent { 0xff2f93ea }, record { 0xfff23b45 }, solo { 0xfff5cb3a },
+                       mute { 0xfff0803a }, monitor { 0xff2fb4e4 }, meterLow { 0xff3fd07f };
 
+    constexpr int numTrackColours = 12;
     /** Tracks cycle through these in order. */
     juce::Colour forTrack (int index);
 }
 
-/** The default theme: flat dark slate, with colour reserved for tracks and state. */
+/** The default theme: flat near-black charcoal, with colour reserved for tracks and state. */
 class StudioLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:

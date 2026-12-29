@@ -84,7 +84,7 @@ void TrackRow::paint (juce::Graphics& g)
     auto tab = header.removeFromLeft (26);
     g.setColour (colour);
     g.fillRect (tab);
-    g.setColour (colours::outline);
+    g.setColour (colour.contrasting (0.95f));
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     g.drawText (juce::String (number), tab, juce::Justification::centred);
 
@@ -136,7 +136,7 @@ void TrackRow::paint (juce::Graphics& g)
                 thumb.drawChannels (g, visible.toNearestInt(), from, from + visible.getWidth() / view.pixelsPerSecond, 1.0f);
             }
 
-            g.setColour (colours::outline);
+            g.setColour (base.contrasting (0.95f));
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.drawText (file.getFileNameWithoutExtension(), r.withHeight (15.0f).reduced (6, 0), juce::Justification::centredLeft);
             if (selected)
@@ -194,9 +194,9 @@ void TrackRow::resized()
 
 void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.x < headerWidth)
+    if (e.eventComponent != this || e.x < headerWidth)
     {
-        if (e.mods.isPopupMenu())
+        if (! handledByMenu (e) && e.x < 26)        // the coloured number tab
             showMenu();
         return;
     }
