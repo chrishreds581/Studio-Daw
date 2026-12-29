@@ -36,6 +36,7 @@ private:
     void save();
     void saveAs();
     void exportMix();
+    void startExport (const juce::File&, int bitDepth);
     void showAudioSettings();
     void togglePlay();
     void toggleRecord();

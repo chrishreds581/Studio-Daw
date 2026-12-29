@@ -30,10 +30,10 @@ public:
         return entries;
     }
 
-    void relocate (juce::uint32 generation, juce::int64 pos)
+    void relocate (juce::uint32 newGeneration, juce::int64 pos)
     {
         const std::lock_guard<std::mutex> l (lock);
-        targetGeneration = generation;
+        targetGeneration = newGeneration;
         targetPosition = pos;
         notify();
     }
@@ -48,19 +48,19 @@ private:
             deleteRetired();
 
             std::vector<PlanEntry> work;
-            juce::uint32 generation;
+            juce::uint32 wanted;
             juce::int64 target;
             {
                 const std::lock_guard<std::mutex> l (lock);
                 work = entries;
-                generation = targetGeneration;
+                wanted = targetGeneration;
                 target = targetPosition;
             }
 
             bool busy = false, allPrimed = true;
 
             // Until the audio thread has adopted this generation, its position belongs to the old one.
-            const bool adopted = engine.adoptedGeneration.load (std::memory_order_acquire) == generation
+            const bool adopted = engine.adoptedGeneration.load (std::memory_order_acquire) == wanted
                                  && engine.getState() == State::playing;
             const auto playhead = adopted ? engine.getPosition() : target;
 
@@ -71,18 +71,18 @@ private:
 
                 auto& s = e.track->playback;
 
-                if (s.getDiskGeneration() != generation)
-                    s.relocate (generation, playhead);
+                if (s.getDiskGeneration() != wanted)
+                    s.relocate (wanted, playhead);
 
-                if (generation != 0)
+                if (wanted != 0)
                     for (int i = 0; i < 4 && s.fillOne (playhead); ++i)
                         busy = true;
 
                 allPrimed = allPrimed && s.isPrimed();
             }
 
-            if (allPrimed && generation != 0)
-                primedGeneration.store (generation, std::memory_order_release);
+            if (allPrimed && wanted != 0)
+                primedGeneration.store (wanted, std::memory_order_release);
 
             if (! busy)
                 wait (2);

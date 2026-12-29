@@ -13,6 +13,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")   # no VC++ redistributable needed
+    add_compile_options(/wd4324)    # "structure was padded": intended, for cache-line alignment
 endif()
 
 option(SF_ENABLE_ASIO "Build ASIO support on Windows (see LICENSES.md)" ON)

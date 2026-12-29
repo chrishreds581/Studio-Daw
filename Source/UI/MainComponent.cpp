@@ -183,7 +183,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
     setSize (1280, 760);
     startTimerHz (30);
 
-    juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [safe = juce::Component::SafePointer (this)] (bool)
+    juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [safe = juce::Component::SafePointer<MainComponent> (this)] (bool)
     {
         if (safe != nullptr)
         {
@@ -243,7 +243,7 @@ void MainComponent::confirmClose (std::function<void()> proceed)
         .withButton (Button ("Cancel", 0).withRole (juce::MessageBoxButtonRole::cancel))
         .withAssociatedComponent (this);
 
-    juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer (this), proceed] (int choice)
+    juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer<MainComponent> (this), proceed] (int choice)
     {
         if (safe == nullptr || choice == 0)
             return;
@@ -334,19 +334,26 @@ void MainComponent::exportMix()
             chooser = std::make_unique<juce::FileChooser> ("Export mix", session.getFile().withFileExtension ("wav"), "*.wav");
             chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this, bits] (const auto& c)
             {
-                if (c.getResult() == juce::File())
-                    return;
-                const auto dest = c.getResult().withFileExtension ("wav");
-                (new ExportTask (session.makeExportJob (dest, bits), [safe = juce::Component::SafePointer (this), dest] (juce::Result r)
-                {
-                    if (safe == nullptr)
-                        return;
-                    if (r.failed()) safe->report (r);
-                    else            safe->showMessage ("Export finished", dest.getFullPathName());
-                }))->launchThread();
+                if (c.getResult() != juce::File())
+                    startExport (c.getResult().withFileExtension ("wav"), bits);
             });
         });
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportButton));
+}
+
+void MainComponent::startExport (const juce::File& dest, int bits)
+{
+    const juce::Component::SafePointer<MainComponent> safe (this);
+    auto* task = new ExportTask (session.makeExportJob (dest, bits), [safe, dest] (juce::Result r)
+    {
+        if (safe == nullptr)
+            return;
+        if (r.failed())
+            safe->report (r);
+        else
+            safe->showMessage ("Export finished", dest.getFullPathName());
+    });
+    task->launchThread();       // deletes itself when it finishes
 }
 
 void MainComponent::showAudioSettings()
