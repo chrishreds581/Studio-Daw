@@ -1,0 +1,81 @@
+#pragma once
+#include "Timeline.h"
+#include "../AudioEngine/DeviceController.h"
+
+namespace sf
+{
+class MainComponent final : public juce::Component,
+                            private juce::ChangeListener,
+                            private juce::Timer,
+                            private juce::ScrollBar::Listener
+{
+public:
+    explicit MainComponent (juce::PropertiesFile&);
+    ~MainComponent() override;
+
+    /** Asks about unsaved changes if there are any, then calls `proceed` unless cancelled. */
+    void confirmClose (std::function<void()> proceed);
+    void openSession (const juce::File&);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    // For the automated UI test
+    SessionController& getSession() { return session; }
+    DeviceController& getDevices()  { return devices; }
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+    void scrollBarMoved (juce::ScrollBar*, double newStart) override;
+
+    void newSession();
+    void showOpenDialog();
+    void save();
+    void saveAs();
+    void exportMix();
+    void showAudioSettings();
+    void togglePlay();
+    void toggleRecord();
+    void seek (double seconds);
+    void zoom (double factor, double anchorSeconds);
+    void viewChanged();
+    void rebuildRows();
+    void refreshRows();
+    void report (const juce::Result&);
+    void showMessage (const juce::String& title, const juce::String& text);
+    double getRate() const;
+    double getPlayheadSeconds() const { return (double) engine.getPosition() / getRate(); }
+    static juce::File makeUntitledFile();
+
+    juce::PropertiesFile& settings;
+    AudioEngine engine;
+    SessionController session { engine };
+    DeviceController devices { engine };
+    WaveformCache waveforms;
+    TimelineView view;
+
+    juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, addTrackButton { "+ Add Track" };
+    juce::TextButton zoomOut { "-" }, zoomIn { "+" };
+    juce::DrawableButton rewind { "Return to start", juce::DrawableButton::ImageOnButtonBackground },
+                         stopButton { "Stop", juce::DrawableButton::ImageOnButtonBackground },
+                         playButton { "Play", juce::DrawableButton::ImageOnButtonBackground },
+                         recordButton { "Record", juce::DrawableButton::ImageOnButtonBackground };
+    juce::Label clock, deviceLabel, statsLabel, masterLabel, emptyLabel;
+    juce::Slider master;
+    LevelMeter masterMeter { false };
+
+    TimeRuler ruler { view };
+    juce::Viewport viewport;
+    juce::Component rowHolder;
+    std::vector<std::unique_ptr<TrackRow>> rows;
+    juce::ScrollBar scroll { false };
+    juce::StringArray inputNames;
+    juce::TooltipWindow tooltips { this };
+    std::unique_ptr<juce::FileChooser> chooser;
+    int ticks = 0;
+};
+} // namespace sf

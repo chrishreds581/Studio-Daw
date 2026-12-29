@@ -1,0 +1,5 @@
+/Build*/
+/build*/
+.DS_Store
+*.user
+.vs/

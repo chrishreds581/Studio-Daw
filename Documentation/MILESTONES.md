@@ -1,0 +1,27 @@
+# Milestones
+
+A feature is listed as done only when it is implemented and tested.
+
+| | Milestone | State |
+|---|---|---|
+| 1 | Audio engine, devices, basic recording | Implemented; automated tests pass; hardware check outstanding |
+| 2 | Multitrack arrangement and waveform editing | Next |
+| 3 | Mixer and routing | Not started |
+| 4 | VST3 hosting | Not started |
+| 5 | MIDI engine, piano roll, controllers | Not started |
+| 6 | Virtual instruments | Not started |
+| 7 | Guitar environment | Not started |
+| 8 | Mastering | Not started |
+| 9 | Graphics and themes | Not started, apart from the first theme's basics |
+| 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
+
+## Known limits in Milestone 1
+
+- Clips can be selected and removed, but not moved, split, trimmed or faded. There is no undo.
+- New takes on a track sit on top of older ones and both play. Remove the one you don't want. Take lanes come in Milestone 2.
+- Audio can't be imported.
+- There is no metronome, tempo or bar grid, and no loop or punch recording.
+- The mix goes to the first two active outputs only.
+- Overdub placement relies on the latency reported by the driver, plus the manual offset.
+
+Folders from the project plan (`PluginHost`, `MIDI`, `Mastering` and others) are created when their first working code arrives, so an empty folder never suggests a feature exists.

@@ -1,0 +1,638 @@
+#include "MainComponent.h"
+
+namespace sf
+{
+static constexpr auto sessionPattern = "*.sforge";
+
+static void setIcon (juce::DrawableButton& b, const juce::Path& path, juce::Colour normal, juce::Colour on)
+{
+    juce::DrawablePath off, active;
+    off.setPath (path);
+    off.setFill (normal);
+    active.setPath (path);
+    active.setFill (on);
+    b.setImages (&off, nullptr, nullptr, nullptr, &active);
+    b.setEdgeIndent (9);
+}
+
+//==============================================================================
+/** Audio device choice plus the recording options that belong with it. */
+class AudioSettingsPanel final : public juce::Component
+{
+public:
+    AudioSettingsPanel (DeviceController& d, SessionController& s)
+        : selector (d.getManager(), 0, 64, 1, 2, false, false, true, false)
+    {
+        depthLabel.setText ("Record as", juce::dontSendNotification);
+        depth.addItem ("16-bit WAV", 16);
+        depth.addItem ("24-bit WAV", 24);
+        depth.addItem ("32-bit float WAV", 32);
+        depth.setSelectedId (s.getData().bitDepth, juce::dontSendNotification);
+        depth.onChange = [&s, this] { s.setBitDepth (depth.getSelectedId()); };
+
+        offsetLabel.setText ("Recording offset", juce::dontSendNotification);
+        offset.setRange (-5000, 5000, 1);
+        offset.setSliderStyle (juce::Slider::IncDecButtons);
+        offset.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 110, 24);
+        offset.setTextValueSuffix (" samples");
+        offset.setValue (s.getData().recordOffset, juce::dontSendNotification);
+        offset.setTooltip ("Corrects interfaces that report the wrong latency. Raise it if new takes sound late.");
+        offset.onValueChange = [&s, this] { s.setRecordOffset ((int) offset.getValue()); };
+
+        depth.setEnabled (! s.isRecording());
+        offset.setEnabled (! s.isRecording());
+
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &selector, &depthLabel, &depth, &offsetLabel, &offset })
+            addAndMakeVisible (c);
+        setSize (560, 580);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        auto row = r.removeFromBottom (30);
+        offsetLabel.setBounds (row.removeFromLeft (190));
+        offset.setBounds (row.removeFromLeft (220).reduced (0, 2));
+        row = r.removeFromBottom (30);
+        depthLabel.setBounds (row.removeFromLeft (190));
+        depth.setBounds (row.removeFromLeft (220).reduced (0, 2));
+        selector.setBounds (r);
+    }
+
+private:
+    juce::AudioDeviceSelectorComponent selector;
+    juce::Label depthLabel, offsetLabel;
+    juce::ComboBox depth;
+    juce::Slider offset;
+    juce::TooltipWindow tooltips { this };
+};
+
+/** Runs an export with a progress window; deletes itself when done. */
+class ExportTask final : public juce::ThreadWithProgressWindow
+{
+public:
+    ExportTask (SessionController::ExportJob j, std::function<void (juce::Result)> done)
+        : ThreadWithProgressWindow ("Exporting mix", true, true), job (std::move (j)), onDone (std::move (done)) {}
+
+    void run() override
+    {
+        result = job ([this] (double p) { setProgress (p); return ! threadShouldExit(); });
+    }
+
+    void threadComplete (bool cancelled) override
+    {
+        if (! cancelled)
+            onDone (result);
+        delete this;
+    }
+
+private:
+    SessionController::ExportJob job;
+    std::function<void (juce::Result)> onDone;
+    juce::Result result = juce::Result::ok();
+};
+
+//==============================================================================
+MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p)
+{
+    setWantsKeyboardFocus (true);
+
+    const auto button = [this] (juce::Button& b, const char* tip, std::function<void()> action)
+    {
+        b.setTooltip (tip);
+        b.onClick = std::move (action);
+        b.setWantsKeyboardFocus (false);      // so Space always means play/stop
+        addAndMakeVisible (b);
+    };
+
+    button (newButton,      "New session", [this] { newSession(); });
+    button (openButton,     "Open a session", [this] { showOpenDialog(); });
+    button (saveButton,     "Save (Ctrl/Cmd+S)", [this] { save(); });
+    button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
+    button (exportButton,   "Export the mix as a WAV file", [this] { exportMix(); });
+    button (audioButton,    "Choose the audio interface, sample rate and buffer size", [this] { showAudioSettings(); });
+    button (addTrackButton, "Add an audio track", [this] { session.addTrack(); });
+    button (zoomOut,        "Zoom out", [this] { zoom (0.7, getPlayheadSeconds()); });
+    button (zoomIn,         "Zoom in", [this] { zoom (1.0 / 0.7, getPlayheadSeconds()); });
+    button (rewind,         "Return to start (Enter)", [this] { seek (0.0); });
+    button (stopButton,     "Stop (Space)", [this] { session.stop(); });
+    button (playButton,     "Play (Space)", [this] { togglePlay(); });
+    button (recordButton,   "Record onto armed tracks (R)", [this] { toggleRecord(); });
+
+    juce::Path path;
+    path.addRectangle (0, 0, 3, 20);
+    path.addTriangle (20, 0, 20, 20, 4, 10);
+    setIcon (rewind, path, colours::text, colours::text);
+    path.clear();
+    path.addRectangle (0, 0, 20, 20);
+    setIcon (stopButton, path, colours::text, colours::text);
+    path.clear();
+    path.addTriangle (0, 0, 0, 20, 18, 10);
+    setIcon (playButton, path, colours::text, colours::monitor);
+    path.clear();
+    path.addEllipse (0, 0, 20, 20);
+    setIcon (recordButton, path, colours::record, colours::text);
+    recordButton.setColour (juce::TextButton::buttonOnColourId, colours::record);
+    playButton.setColour (juce::TextButton::buttonOnColourId, colours::background);
+
+    clock.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 27.0f, juce::Font::bold));
+    clock.setColour (juce::Label::textColourId, colours::accent);
+    clock.setColour (juce::Label::backgroundColourId, colours::outline);
+    clock.setJustificationType (juce::Justification::centred);
+    deviceLabel.setFont (juce::FontOptions (12.5f));
+    statsLabel.setFont (juce::FontOptions (12.5f));
+    statsLabel.setColour (juce::Label::textColourId, colours::dimText);
+    statsLabel.setJustificationType (juce::Justification::centredRight);
+    masterLabel.setText ("Master", juce::dontSendNotification);
+    masterLabel.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    emptyLabel.setText ("Add a track, choose its input, press R on the track to arm it, then press record.", juce::dontSendNotification);
+    emptyLabel.setColour (juce::Label::textColourId, colours::dimText);
+    emptyLabel.setJustificationType (juce::Justification::centred);
+
+    master.setRange (-60.0, 10.0, 0.1);
+    master.setSkewFactorFromMidPoint (-12.0);
+    master.setSliderStyle (juce::Slider::LinearHorizontal);
+    master.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    master.setDoubleClickReturnValue (true, 0.0);
+    master.setTooltip ("Master level. Double-click for 0 dB.");
+    master.textFromValueFunction = [] (double d) { return d <= -60.0 ? juce::String ("-inf") : juce::String (d, 1) + " dB"; };
+    master.valueFromTextFunction = [] (const juce::String& t) { return t.contains ("inf") ? -60.0 : t.getDoubleValue(); };
+    master.updateText();
+    master.onValueChange = [this] { session.setMasterDb (master.getValue() <= -60.0 ? -100.0f : (float) master.getValue()); };
+
+    ruler.onSeek = [this] (double s) { seek (s); };
+    viewport.setViewedComponent (&rowHolder, false);
+    viewport.setScrollBarsShown (true, false);
+    scroll.addListener (this);
+    scroll.setAutoHide (false);
+    waveforms.onUpdate = [this] { rowHolder.repaint(); };
+
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &clock, &deviceLabel, &statsLabel, &masterLabel, &master,
+                                                                         &masterMeter, &ruler, &viewport, &scroll, &emptyLabel })
+        addAndMakeVisible (c);
+
+    session.addChangeListener (this);
+    devices.addChangeListener (this);
+
+    const juce::File last (settings.getValue ("lastSession"));
+    if (settings.getValue ("lastSession").isNotEmpty() && last.getSiblingFile (".recording.json").existsAsFile())
+        openSession (last);        // the last run ended mid-recording: bring that take back
+    else
+        session.createNew (makeUntitledFile());
+
+    setSize (1280, 760);
+    startTimerHz (30);
+
+    juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [safe = juce::Component::SafePointer (this)] (bool)
+    {
+        if (safe != nullptr)
+        {
+            const auto state = safe->settings.getXmlValue ("audioDevice");
+            safe->devices.open (state.get());
+        }
+    });
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    session.removeChangeListener (this);
+    devices.removeChangeListener (this);
+}
+
+juce::File MainComponent::makeUntitledFile()
+{
+    const auto name = "Untitled " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S");
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+             .getChildFile ("StudioForge Pro").getChildFile (name).getChildFile (name + ".sforge");
+}
+
+double MainComponent::getRate() const
+{
+    if (session.getData().hasAudio() || session.isRecording())
+        return session.getData().sampleRate;
+    return engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+}
+
+//==============================================================================
+void MainComponent::showMessage (const juce::String& title, const juce::String& text)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOk (juce::MessageBoxIconType::NoIcon, title, text, "OK", this), nullptr);
+}
+
+void MainComponent::report (const juce::Result& r)
+{
+    if (r.failed())
+        showMessage ("StudioForge Pro", r.getErrorMessage());
+}
+
+void MainComponent::confirmClose (std::function<void()> proceed)
+{
+    if (session.isRecording())
+        return showMessage ("Recording in progress", "Stop recording first.");
+
+    if (! session.isDirty() || session.getData().tracks.empty())
+        return proceed();
+
+    using Button = juce::MessageBoxButtonOptions;
+    const auto options = juce::MessageBoxOptions()
+        .withTitle ("Save changes?")
+        .withMessage ("\"" + session.getFile().getFileNameWithoutExtension() + "\" has unsaved changes.")
+        .withButton (Button ("Save", 1).withPreferredAction())
+        .withButton (Button ("Don't Save", 2))
+        .withButton (Button ("Cancel", 0).withRole (juce::MessageBoxButtonRole::cancel))
+        .withAssociatedComponent (this);
+
+    juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer (this), proceed] (int choice)
+    {
+        if (safe == nullptr || choice == 0)
+            return;
+        if (choice == 1)
+            if (auto r = safe->session.save(); r.failed())
+                return safe->report (r);
+        proceed();
+    });
+}
+
+void MainComponent::newSession()
+{
+    confirmClose ([this] { session.stop(); session.createNew (makeUntitledFile()); });
+}
+
+void MainComponent::showOpenDialog()
+{
+    confirmClose ([this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Open session", session.getFile().getParentDirectory().getParentDirectory(), sessionPattern);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const auto& c)
+        {
+            if (c.getResult() != juce::File())
+                openSession (c.getResult());
+        });
+    });
+}
+
+void MainComponent::openSession (const juce::File& f)
+{
+    session.stop();
+    if (auto r = session.open (f); r.failed())
+    {
+        if (session.getFile() == juce::File())
+            session.createNew (makeUntitledFile());
+        return report (r);
+    }
+
+    settings.setValue ("lastSession", f.getFullPathName());
+    if (session.getData().hasAudio())
+        devices.ensureSampleRate (session.getData().sampleRate);
+
+    if (const int n = session.getNumRecoveredTakes(); n > 0)
+        showMessage ("Recording recovered", juce::String (n) + (n == 1 ? " take was" : " takes were")
+                     + " still being recorded when StudioForge Pro last closed. The audio has been restored.");
+    else if (! session.getMissingFiles().isEmpty())
+        showMessage ("Missing audio", "These files weren't found in the session's Audio folder:\n\n"
+                     + session.getMissingFiles().joinIntoString ("\n"));
+}
+
+void MainComponent::save()
+{
+    if (session.isRecording())
+        return;     // saved automatically when the take ends
+
+    const auto r = session.save();
+    if (r.wasOk())
+        settings.setValue ("lastSession", session.getFile().getFullPathName());
+    report (r);
+}
+
+void MainComponent::saveAs()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Save session as", session.getFile().getParentDirectory(), sessionPattern);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const auto& c)
+    {
+        auto f = c.getResult();
+        if (f == juce::File())
+            return;
+
+        // Each session gets its own folder, so two sessions never share an Audio folder.
+        const auto name = f.getFileNameWithoutExtension();
+        if (f.getParentDirectory().getFileName() != name)
+            f = f.getSiblingFile (name).getChildFile (name + ".sforge");
+        report (session.saveCopyTo (f.withFileExtension ("sforge")));
+    });
+}
+
+void MainComponent::exportMix()
+{
+    if (session.isRecording() || ! session.getData().hasAudio())
+        return showMessage ("Nothing to export", "Record something first.");
+
+    juce::PopupMenu m;
+    for (int bits : { 16, 24, 32 })
+        m.addItem (juce::String (bits) + (bits == 32 ? "-bit float WAV" : "-bit WAV"), [this, bits]
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Export mix", session.getFile().withFileExtension ("wav"), "*.wav");
+            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this, bits] (const auto& c)
+            {
+                if (c.getResult() == juce::File())
+                    return;
+                const auto dest = c.getResult().withFileExtension ("wav");
+                (new ExportTask (session.makeExportJob (dest, bits), [safe = juce::Component::SafePointer (this), dest] (juce::Result r)
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (r.failed()) safe->report (r);
+                    else            safe->showMessage ("Export finished", dest.getFullPathName());
+                }))->launchThread();
+            });
+        });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportButton));
+}
+
+void MainComponent::showAudioSettings()
+{
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new AudioSettingsPanel (devices, session));
+    o.dialogTitle = "Audio Settings";
+    o.dialogBackgroundColour = colours::panel;
+    o.componentToCentreAround = this;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
+//==============================================================================
+void MainComponent::togglePlay()
+{
+    if (engine.getState() == AudioEngine::State::stopped)
+        report (session.play (engine.getPosition()));
+    else
+        session.stop();
+}
+
+void MainComponent::toggleRecord()
+{
+    if (session.isRecording())
+        return session.stop();
+
+    if (engine.getState() != AudioEngine::State::stopped)
+        return report (juce::Result::fail ("Stop playback first, then press record."));
+
+    const auto r = session.record (engine.getPosition());
+    if (r.wasOk())
+    {
+        settings.setValue ("lastSession", session.getFile().getFullPathName());
+        settings.saveIfNeeded();        // needed to find the take again after a crash
+    }
+    report (r);
+}
+
+void MainComponent::seek (double seconds)
+{
+    if (session.isRecording())
+        return;
+
+    const auto pos = (juce::int64) std::llround (seconds * getRate());
+    if (engine.getState() == AudioEngine::State::stopped)
+        engine.locate (pos);
+    else
+        report (session.play (pos));
+}
+
+bool MainComponent::keyPressed (const juce::KeyPress& k)
+{
+    using K = juce::KeyPress;
+    if (k == K (K::spaceKey))                                    { togglePlay(); return true; }
+    if (k == K (K::returnKey))                                   { seek (0.0); return true; }
+    if (k == K ('r'))                                            { toggleRecord(); return true; }
+    if (k == K ('s', juce::ModifierKeys::commandModifier, 0))    { save(); return true; }
+
+    if (k == K (K::deleteKey) || k == K (K::backspaceKey))
+        for (auto& row : rows)
+            if (row->selectedClip >= 0)
+            {
+                const auto id = row->getTrackId();
+                session.removeClip (id, std::exchange (row->selectedClip, -1));
+                return true;
+            }
+
+    return false;
+}
+
+void MainComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (e.mods.isCommandDown())
+    {
+        const auto x = e.getEventRelativeTo (&ruler).position.x;
+        zoom (std::pow (2.0, w.deltaY * 1.5), view.toSeconds (juce::jmax (0.0f, x)));
+    }
+    else if (std::abs (w.deltaX) > std::abs (w.deltaY) || e.mods.isShiftDown())
+    {
+        const auto delta = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
+        view.start = juce::jmax (0.0, view.start - delta * 400.0 / view.pixelsPerSecond);
+        viewChanged();
+    }
+}
+
+void MainComponent::zoom (double factor, double anchor)
+{
+    const float x = view.toX (anchor);
+    view.pixelsPerSecond = juce::jlimit (0.5, 20000.0, view.pixelsPerSecond * factor);
+    view.start = juce::jmax (0.0, anchor - x / view.pixelsPerSecond);
+    viewChanged();
+}
+
+void MainComponent::scrollBarMoved (juce::ScrollBar*, double newStart)
+{
+    view.start = juce::jmax (0.0, newStart);
+    ruler.repaint();
+    rowHolder.repaint();
+}
+
+void MainComponent::viewChanged()
+{
+    const double width = ruler.getWidth() / view.pixelsPerSecond;
+    const double length = (double) session.getData().getLength() / getRate();
+    scroll.setRangeLimits (0.0, juce::jmax (length, view.start, getPlayheadSeconds()) + width, juce::dontSendNotification);
+    scroll.setCurrentRange (view.start, width, juce::dontSendNotification);
+    ruler.repaint();
+    rowHolder.repaint();
+}
+
+//==============================================================================
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
+{
+    if (source == &devices)
+    {
+        if (devices.getStatus() == DeviceController::Status::running)
+            if (const auto xml = devices.createState())
+                settings.setValue ("audioDevice", xml.get());
+
+        inputNames.clear();
+        if (auto* d = devices.getManager().getCurrentAudioDevice())
+        {
+            const auto names = d->getInputChannelNames();
+            const auto active = d->getActiveInputChannels();
+            for (int i = 0; i < names.size(); ++i)
+                inputNames.add (active[i] ? names[i] : juce::String());
+        }
+    }
+
+    master.setValue (session.getData().masterDb, juce::dontSendNotification);
+    refreshRows();
+    viewChanged();
+}
+
+void MainComponent::refreshRows()
+{
+    const auto& tracks = session.getData().tracks;
+    bool same = rows.size() == tracks.size();
+    for (size_t i = 0; same && i < rows.size(); ++i)
+        same = rows[i]->getTrackId() == tracks[i].id;
+
+    if (! same)
+        rebuildRows();
+
+    for (auto& r : rows)
+        r->refresh (inputNames, session.isRecording());
+
+    emptyLabel.setVisible (rows.empty());
+}
+
+void MainComponent::rebuildRows()
+{
+    rows.clear();
+    for (auto& t : session.getData().tracks)
+    {
+        auto row = std::make_unique<TrackRow> (session, t.id, view, waveforms);
+        row->onSeek = [this] (double s) { seek (s); };
+        row->onSelect = [this] (TrackRow* selected, int clip)
+        {
+            grabKeyboardFocus();
+            for (auto& r : rows)
+            {
+                r->selectedClip = r.get() == selected ? clip : -1;
+                r->repaint();
+            }
+        };
+        rowHolder.addAndMakeVisible (*row);
+        rows.push_back (std::move (row));
+    }
+    resized();
+}
+
+void MainComponent::timerCallback()
+{
+    session.poll();
+    if (const auto w = session.takeWarning(); w.isNotEmpty())
+        showMessage ("Recording problem", w);
+
+    const auto state = engine.getState();
+    const bool rolling = state != AudioEngine::State::stopped;
+    const double playhead = getPlayheadSeconds();
+
+    playButton.setToggleState (rolling && ! session.isRecording(), juce::dontSendNotification);
+    recordButton.setToggleState (session.isRecording(), juce::dontSendNotification);
+
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &exportButton, &audioButton })
+        b->setEnabled (! session.isRecording());
+    rewind.setEnabled (! session.isRecording());
+
+    const int minutes = (int) (playhead / 60.0);
+    clock.setText (juce::String (minutes).paddedLeft ('0', 2) + ":" + juce::String (playhead - minutes * 60.0, 3).paddedLeft ('0', 6),
+                   juce::dontSendNotification);
+
+    if (rolling)
+    {
+        const float x = view.toX (playhead);
+        if (x < 0.0f || x > (float) ruler.getWidth() * 0.9f)
+        {
+            view.start = juce::jmax (0.0, playhead - ruler.getWidth() * 0.1 / view.pixelsPerSecond);
+            viewChanged();
+        }
+    }
+
+    if (! juce::exactlyEqual (ruler.playhead, playhead))
+    {
+        ruler.playhead = playhead;
+        ruler.repaint();
+    }
+
+    for (auto& r : rows)
+        r->tick (playhead);
+    masterMeter.update (&engine.masterMeter);
+
+    if (++ticks % 10 == 0)
+    {
+        using S = DeviceController::Status;
+        const auto status = devices.getStatus();
+        const auto prefix = status == S::fallback ? "Using a substitute device: " : status == S::recovering ? "Reconnecting: " : "";
+        deviceLabel.setText (prefix + devices.getDescription(), juce::dontSendNotification);
+        deviceLabel.setColour (juce::Label::textColourId, status == S::running ? colours::dimText : colours::solo);
+
+        const int xruns = juce::jmax (0, devices.getManager().getXRunCount());
+        statsLabel.setText (session.getFile().getFileNameWithoutExtension() + (session.isDirty() ? " (unsaved)" : "")
+                            + "   |   CPU " + juce::String (juce::roundToInt (devices.getManager().getCpuUsage() * 100.0)) + "%"
+                            + "   |   Dropouts " + juce::String (xruns)
+                            + "   |   Late disk reads " + juce::String (engine.getPlaybackDropoutFrames()),
+                            juce::dontSendNotification);
+    }
+}
+
+//==============================================================================
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (colours::background);
+    g.setGradientFill ({ colours::panelLight, 0, 0, colours::panel.darker (0.2f), 0, 104, false });
+    g.fillRect (0, 0, getWidth(), 104);
+    g.setColour (colours::panel);
+    g.fillRect (0, getHeight() - 28, getWidth(), 28);
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+    auto footer = r.removeFromBottom (28).reduced (8, 0);
+    deviceLabel.setBounds (footer.removeFromLeft (footer.getWidth() / 2));
+    statsLabel.setBounds (footer);
+
+    auto top = r.removeFromTop (104).reduced (12, 8);
+    auto files = top.removeFromTop (28);
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &exportButton })
+    {
+        b->setBounds (files.removeFromLeft (76));
+        files.removeFromLeft (4);
+    }
+    audioButton.setBounds (files.removeFromRight (130));
+
+    top.removeFromTop (8);
+    for (auto* b : { &rewind, &stopButton, &playButton, &recordButton })
+    {
+        b->setBounds (top.removeFromLeft (52));
+        top.removeFromLeft (4);
+    }
+    top.removeFromLeft (10);
+    clock.setBounds (top.removeFromLeft (210));
+
+    auto m = top.removeFromRight (juce::jmin (380, top.getWidth() - 12));
+    masterLabel.setBounds (m.removeFromLeft (62));
+    masterMeter.setBounds (m.removeFromBottom (18).withTrimmedRight (62));
+    master.setBounds (m);
+
+    auto strip = r.removeFromTop (28);
+    auto left = strip.removeFromLeft (TrackRow::headerWidth).reduced (6, 2);
+    addTrackButton.setBounds (left.removeFromLeft (120));
+    zoomIn.setBounds (left.removeFromRight (30));
+    zoomOut.setBounds (left.removeFromRight (30));
+    scroll.setBounds (r.removeFromBottom (14).withTrimmedLeft (TrackRow::headerWidth));
+    viewport.setBounds (r);
+    ruler.setBounds (strip.withWidth (viewport.getWidth() - TrackRow::headerWidth));
+    emptyLabel.setBounds (r);
+
+    rowHolder.setSize (viewport.getWidth(), juce::jmax (1, (int) rows.size() * TrackRow::height));
+    for (size_t i = 0; i < rows.size(); ++i)
+        rows[i]->setBounds (0, (int) i * TrackRow::height, rowHolder.getWidth(), TrackRow::height);
+
+    viewChanged();
+}
+} // namespace sf

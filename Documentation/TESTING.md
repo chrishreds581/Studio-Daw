@@ -1,0 +1,28 @@
+# Testing
+
+`StudioForgeTests` runs the real engine, disk thread and WAV files through simulated audio devices. No sound card is needed, and results can be checked sample by sample.
+
+| Area | What must hold |
+|---|---|
+| Recording | Bit-exact at 44.1, 48, 96 and 192 kHz with 32, 333, 1024 and 2048-sample buffers; 16 and 24-bit within one step |
+| Inputs | The chosen physical input is recorded even when others are disabled |
+| Playback | Sample-exact while the buffer size changes; correct after seeking |
+| Latency | An overdub through a simulated 733-sample round trip lines up exactly |
+| Mixing | Level, pan, mute, solo and master give the expected gains; export equals playback |
+| Clicks | Stopping fades out |
+| Slow disk | Lost audio is reported and later audio keeps its position |
+| Device loss | The take is kept, a substitute is used, and the original device returns |
+| Crash | A process killed while recording leaves a recoverable take |
+| Sessions | Reopening restores everything; damaged files are refused |
+| Real-time safety | No allocation in engine callbacks (Linux also checks `malloc`) |
+| Load | 64 tracks without a dropout |
+| Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
+
+## What this can't show
+
+Simulated devices don't prove that a particular interface or driver works. Before calling a platform supported, check by hand on real hardware and record the result in [COMPATIBILITY.md](COMPATIBILITY.md):
+
+1. Record for 30 minutes at your normal buffer size. The dropout count in the status bar should stay at 0.
+2. Connect an output to an input with a cable, record the playback of a click onto a second track, and zoom in. If the clicks don't line up, set the recording offset.
+3. Unplug the interface while recording, then plug it back in.
+4. Listen to input monitoring at 64 and 128 samples.
