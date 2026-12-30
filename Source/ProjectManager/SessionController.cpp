@@ -38,17 +38,19 @@ void SessionController::createNew (const juce::File& f)
     recoveredTakes = 0;
     rebuildEngine();
     engine.locate (0);
-    dirty = false;
+    dirty = changedSinceAutosave = false;
     sendChangeMessage();
 }
 
-juce::Result SessionController::open (const juce::File& f)
+juce::Result SessionController::open (const juce::File& f) { return openFrom (f, f); }
+
+juce::Result SessionController::openFrom (const juce::File& source, const juce::File& f)
 {
     if (isRecording())
         return juce::Result::fail ("Stop recording first.");
 
     SessionData loaded;
-    if (auto r = SessionData::load (f, loaded); r.failed())
+    if (auto r = SessionData::load (source, loaded); r.failed())
         return r;
 
     data = std::move (loaded);
@@ -59,7 +61,7 @@ juce::Result SessionController::open (const juce::File& f)
     retireAllPlugins();
     runtimes.clear();
     recoveredTakes = 0;
-    dirty = false;
+    dirty = changedSinceAutosave = false;
     recoverTakes();
     loadPlugins();
     rebuildEngine();
@@ -68,10 +70,115 @@ juce::Result SessionController::open (const juce::File& f)
     return juce::Result::ok();
 }
 
+//==============================================================================
+juce::File SessionController::nameBackup (const juce::File& f, juce::Time time)
+{
+    return f.getSiblingFile ("Backups").getChildFile (f.getFileNameWithoutExtension() + " " + time.formatted ("%Y-%m-%d %H.%M.%S") + ".sforge");
+}
+
+std::vector<juce::File> SessionController::findBackups (const juce::File& f)
+{
+    const auto start = f.getFileNameWithoutExtension() + " ";
+    std::vector<juce::File> found;
+    for (auto& b : f.getSiblingFile ("Backups").findChildFiles (juce::File::findFiles, false, "*.sforge"))
+        if (const auto name = b.getFileNameWithoutExtension(); name.startsWith (start) && name.length() == start.length() + 19)      // not "Song 2" for "Song"
+            found.push_back (b);
+    std::sort (found.begin(), found.end(), [] (auto& a, auto& b) { return a.getFileName() > b.getFileName(); });
+    return found;
+}
+
+std::vector<juce::File> SessionController::getBackups() const { return findBackups (file); }
+
+juce::Result SessionController::writeSession()
+{
+    if (file.existsAsFile())
+    {
+        auto backups = findBackups (file);
+        // The version being replaced is dated by when it was saved.
+        if (const auto target = nameBackup (file, file.getLastModificationTime());
+            backups.empty() || target.getFileName() > nameBackup (file, juce::Time (backups.front().getLastModificationTime()) + juce::RelativeTime::minutes (5)).getFileName())
+        {
+            if (! target.existsAsFile() && target.getParentDirectory().createDirectory().wasOk() && file.copyFileTo (target))
+            {
+                target.setLastModificationTime (file.getLastModificationTime());
+                backups.insert (backups.begin(), target);
+            }
+        }
+        for (size_t i = maxBackups; i < backups.size(); ++i)
+            backups[i].deleteFile();
+    }
+
+    const auto r = data.save (file);
+    if (r.wasOk())
+    {
+        getAutosaveFile (file).deleteFile();
+        changedSinceAutosave = false;
+    }
+    return r;
+}
+
+juce::Result SessionController::autosave()
+{
+    if (! needsAutosave())
+        return juce::Result::ok();
+    changedSinceAutosave = false;
+    capturePluginStates();
+    return data.save (getAutosaveFile (file));
+}
+
+bool SessionController::hasUnsavedWork (const juce::File& f)
+{
+    const auto a = getAutosaveFile (f);
+    return a.existsAsFile() && (! f.existsAsFile() || a.getLastModificationTime() >= f.getLastModificationTime());
+}
+
+juce::Result SessionController::openUnsavedWork (const juce::File& f)
+{
+    const auto r = openFrom (getAutosaveFile (f), f);
+    if (r.wasOk())
+        dirty = true;           // the autosave stays until the session is saved
+    return r;
+}
+
+void SessionController::discardUnsavedWork (const juce::File& f)
+{
+    const auto a = getAutosaveFile (f);
+    if (! a.existsAsFile())
+        return;
+    if (f.existsAsFile())
+    {
+        const auto target = nameBackup (f, a.getLastModificationTime());
+        if (target.getParentDirectory().createDirectory().wasOk() && a.moveFileTo (target))
+            return;
+    }
+    a.deleteFile();
+    if (const auto folder = f.getParentDirectory(); folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+        folder.deleteFile();
+}
+
+juce::Result SessionController::openBackup (const juce::File& backup)
+{
+    if (isRecording())
+        return juce::Result::fail ("Stop recording first.");
+    const auto current = file;
+    if (current.existsAsFile())
+    {
+        // Keep what is open now as well, so that going back can itself be undone.
+        capturePluginStates();
+        if (const auto now = nameBackup (current, juce::Time::getCurrentTime()); now != backup)
+            if (auto r = data.save (now); r.failed())
+                return r;
+    }
+    const auto r = openFrom (backup, current);
+    if (r.wasOk())
+        changed();
+    return r;
+}
+
 juce::Result SessionController::save()
 {
     capturePluginStates();
-    auto r = data.save (file);
+    auto r = writeSession();
     if (r.wasOk())
         dirty = false;
     sendChangeMessage();
@@ -101,6 +208,7 @@ juce::Result SessionController::saveCopyTo (const juce::File& newFile)
         if (data.referenceFile.isNotEmpty())
             getAudioFolder().getChildFile (data.referenceFile).copyFileTo (target.getChildFile (data.referenceFile));
 
+        discardUnsavedWork (file);
         file = newFile;
         readers.clear();
         rebuildEngine();
@@ -144,7 +252,7 @@ void SessionController::recoverTakes()
     data.assignIds();
 
     // Keep the journal until the recovered clips are safely in the session file.
-    if (recoveredTakes == 0 || data.save (file).wasOk())
+    if (recoveredTakes == 0 || writeSession().wasOk())
         getJournalFile().deleteFile();
 }
 
@@ -583,6 +691,7 @@ void SessionController::setBitDepth (int bits)
 
 void SessionController::changed()
 {
+    changedSinceAutosave = true;
     dirty = true;
     sendChangeMessage();
 }
@@ -919,7 +1028,7 @@ juce::Result SessionController::record (juce::int64 position)
     }
 
     capturePluginStates();
-    if (auto r = data.save (file); r.failed())
+    if (auto r = writeSession(); r.failed())
         return abandon (r.getErrorMessage());
     if (auto r = journal.save (getJournalFile()); r.failed())
         return abandon (r.getErrorMessage());
@@ -1061,7 +1170,7 @@ bool SessionController::poll()
     rebuildEngine();
     capturePluginStates();
 
-    if (data.save (file).wasOk())
+    if (writeSession().wasOk())
     {
         getJournalFile().deleteFile();
         dirty = false;

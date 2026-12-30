@@ -60,11 +60,14 @@ struct TrackRuntime
     PlaybackStream playback;
     PeakMeter outputMeter, inputMeter;
 
-    // Audio thread only
+    // Audio thread, or whichever helper is working on this track
     std::vector<float> busL { std::vector<float> (AudioChunk::capacity) }, busR { std::vector<float> (AudioChunk::capacity) };
+    std::vector<float> outL { std::vector<float> (AudioChunk::capacity) }, outR { std::vector<float> (AudioChunk::capacity) };      // after the fader
+    std::vector<float> preL { std::vector<float> (AudioChunk::capacity) }, preR { std::vector<float> (AudioChunk::capacity) };      // before it, if a send wants that
+    float cost = 0.0f;                       // seconds the plugins take, averaged
     juce::SmoothedValue<float> gainL, gainR;
     float handGain = 0.0f, handPan = 0.0f;   // what the controls say, smoothed, or the curve while that is in charge
-    bool smoothersReady = false, silent = false;
+    bool smoothersReady = false, silent = false, hasPre = false;
     std::bitset<128> sounding, live;         // notes started by clips and by hand
     juce::uint32 midiGeneration = 0;
 };

@@ -119,7 +119,8 @@ AudioEngine::AudioEngine()
 {
     inputMap.fill (-1);
     liveMidi.ensureSize (16384);
-    trackMidi.ensureSize (65536);
+    for (auto& m : trackMidi)
+        m.ensureSize (65536);
     disk = std::make_unique<DiskThread> (*this);
 }
 
@@ -129,6 +130,26 @@ AudioEngine::~AudioEngine()
     disk.reset();
     delete pendingPlan.exchange (nullptr);
     delete plan;
+}
+
+void AudioEngine::RenderPlan::findStages()
+{
+    // A bus comes one stage after the last thing that feeds it.
+    std::vector<int> stage (entries.size(), 0);
+    int last = -1;
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        last = juce::jmax (last, stage[i]);
+        for (auto& r : entries[i].routes)
+            if (r.to >= 0)
+                stage[(size_t) r.to] = juce::jmax (stage[(size_t) r.to], stage[i] + 1);
+    }
+    for (int s = 0; s <= last; ++s)
+    {
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (stage[i] == s) order.push_back ((int) i);
+        stageEnds.push_back ((int) order.size());
+    }
 }
 
 void AudioEngine::setTracks (std::vector<PlanEntry> entries, PlanEntry master, std::shared_ptr<MidiTake> midiTake)
@@ -142,6 +163,7 @@ void AudioEngine::setTracks (std::vector<PlanEntry> entries, PlanEntry master, s
     next->master = std::move (master);
     next->midiTake = std::move (midiTake);
     next->reference = reference;
+    next->findStages();
     disk->setEntries (std::move (entries));
     delete pendingPlan.exchange (next.release(), std::memory_order_acq_rel);
 
@@ -209,10 +231,16 @@ bool AudioEngine::isDiskAhead (int frames)
 //==============================================================================
 void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
+    const double periodMs = 1000.0 * juce::jmax (1, device->getCurrentBufferSizeSamples()) / juce::jmax (1.0, device->getCurrentSampleRate());
+    workers.start (helperThreads >= 0 ? helperThreads : WorkerPool::getRecommendedThreads(), periodMs, device->getWorkgroup());
     begin (device->getCurrentSampleRate(), device->getInputLatencyInSamples(), device->getOutputLatencyInSamples(), device->getActiveInputChannels());
 }
 
-void AudioEngine::prepareOffline (double rate) { begin (rate, 0, 0, {}); }
+void AudioEngine::prepareOffline (double rate)
+{
+    workers.start (helperThreads >= 0 ? helperThreads : WorkerPool::getRecommendedThreads(), 0.0, {});
+    begin (rate, 0, 0, {});
+}
 
 bool AudioEngine::isReadyToRoll() const noexcept { return disk->primedGeneration.load (std::memory_order_acquire) == lastGeneration; }
 
@@ -256,6 +284,7 @@ void AudioEngine::audioDeviceStopped()
 {
     // The device guarantees no callback is running now, so this thread may stand in for the audio thread.
     deviceRunning.store (false);
+    workers.stop();
     swapPlan();
     commandFifo.read (commandFifo.getNumReady());   // discard anything unprocessed
     hasPendingStart = false;
@@ -465,18 +494,18 @@ void AudioEngine::collectLiveMidi (int n) noexcept
     });
 }
 
-void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playing, int n) noexcept
+void AudioEngine::playInstrument (PlanEntry& e, juce::MidiBuffer& notesOut, juce::int64 readPos, bool playing, int n) noexcept
 {
     auto& t = *e.track;
-    trackMidi.clear();
+    notesOut.clear();
 
-    const auto release = [this] (std::bitset<128>& notes, int offset)
+    const auto release = [&notesOut] (std::bitset<128>& notes, int offset)
     {
         for (int k = 0; notes.any() && k < 128; ++k)
             if (notes[(size_t) k])
             {
                 const juce::uint8 off[] = { 0x80, (juce::uint8) k, 0 };
-                trackMidi.addEvent (off, 3, offset);
+                notesOut.addEvent (off, 3, offset);
                 notes.reset ((size_t) k);
             }
     };
@@ -499,7 +528,7 @@ void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playin
             for (auto it = std::lower_bound (events.begin(), events.end(), from, [] (auto& ev, juce::int64 p) { return ev.position < p; });
                  it != events.end() && it->position < from + run; ++it)
             {
-                trackMidi.addEvent (it->data, it->size, done + (int) (it->position - from));
+                notesOut.addEvent (it->data, it->size, done + (int) (it->position - from));
                 t.sounding.set (it->data[1], (it->data[0] & 0xf0) == 0x90);
             }
 
@@ -513,7 +542,7 @@ void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playin
     {
         for (const auto m : liveMidi)
         {
-            trackMidi.addEvent (m.data, m.numBytes, m.samplePosition);
+            notesOut.addEvent (m.data, m.numBytes, m.samplePosition);
             if (const int type = m.data[0] & 0xf0; type == 0x90 || type == 0x80)
                 t.live.set (m.data[1] & 0x7f, type == 0x90 && m.data[2] > 0);
         }
@@ -523,7 +552,7 @@ void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playin
         release (t.live, 0);
     }
 
-    e.instrument->process (trackL, trackR, n, &trackMidi);
+    e.instrument->process (t.outL.data(), t.outR.data(), n, &notesOut);
 }
 
 void AudioEngine::applyParameters (const PlanEntry& e, bool playing) noexcept
@@ -672,6 +701,180 @@ void AudioEngine::playReference (bool playing, int n) noexcept
     }
 }
 
+const float* AudioEngine::inputPointer (int physical) const noexcept
+{
+    if (physical < 0 || physical >= maxInputs)
+        return silence;
+    const int packed = inputMap[(size_t) physical];
+    return packed >= 0 && packed < slice.numIn && slice.in[packed] != nullptr ? slice.in[packed] + slice.offset : silence;
+}
+
+/** Everything about a track or bus up to its fader. Touches nothing shared, so several can be rendered at once. */
+void AudioEngine::renderEntry (PlanEntry& e, juce::MidiBuffer& notes) noexcept
+{
+    const auto [in, numIn, offset, n, captureFrames, playing, capture] = slice;
+    juce::ignoreUnused (in, numIn, offset);
+    const bool timed = e.inserts != nullptr || e.instrument != nullptr;
+    const auto started = timed ? juce::Time::getHighResolutionTicks() : 0;
+    // A short ramp hides the discontinuity when playback starts or stops mid-waveform.
+    const int ramp = juce::jmin (n, 256);
+    auto& t = *e.track;
+    float* const outL = t.outL.data();
+    float* const outR = t.outR.data();
+    const bool stereo = t.stereo.load (std::memory_order_relaxed);
+    const auto readPos = playPos + e.getReadAhead();
+    applyParameters (e, playing);
+
+    if (e.isBus)
+    {
+        juce::FloatVectorOperations::copy (outL, t.busL.data(), n);
+        juce::FloatVectorOperations::copy (outR, t.busR.data(), n);
+        juce::FloatVectorOperations::clear (t.busL.data(), n);
+        juce::FloatVectorOperations::clear (t.busR.data(), n);
+    }
+    else
+    {
+        const int firstInput = t.inputChannel.load (std::memory_order_relaxed);
+        const float* inL = inputPointer (firstInput);
+        const float* inR = stereo ? inputPointer (firstInput + 1) : inL;
+
+        t.inputMeter.push (0, inL, n);
+        t.inputMeter.push (1, inR, n);
+
+        if (playing)
+        {
+            if (const auto missing = t.playback.read (generation, readPos, outL, outR, n); missing > 0)
+                dropoutFrames.fetch_add (missing, std::memory_order_relaxed);
+        }
+        else
+            t.playback.discardStale (generation);
+
+        const bool recordingThis = capture && e.take != nullptr;
+
+        if (! playing || recordingThis)      // a recording track plays its input, not old clips
+        {
+            juce::FloatVectorOperations::clear (outL, n);
+            juce::FloatVectorOperations::clear (outR, n);
+        }
+        else
+        {
+            // Nothing from before the start point is heard, and a start in mid-song ramps up over 256 samples.
+            for (int i = 0; i < n && readPos + i < startPos + 256; ++i)
+            {
+                const auto since = readPos + i - startPos;
+                const float g = since < 0 ? 0.0f : startPos > 0 ? (float) since / 256.0f : 1.0f;
+                outL[i] *= g;
+                outR[i] *= g;
+            }
+
+            if (stopping)
+            {
+                for (int i = 0; i < ramp; ++i)
+                {
+                    const float g = 1.0f - (float) (i + 1) / (float) ramp;
+                    outL[i] *= g;
+                    outR[i] *= g;
+                }
+                juce::FloatVectorOperations::clear (outL + ramp, n - ramp);
+                juce::FloatVectorOperations::clear (outR + ramp, n - ramp);
+            }
+        }
+
+        if (recordingThis)
+            e.take->push (capturePos, inL, inR, captureFrames);
+
+        if (e.instrument != nullptr)
+        {
+            juce::FloatVectorOperations::clear (outL, n);
+            juce::FloatVectorOperations::clear (outR, n);
+            playInstrument (e, notes, readPos, playing, n);
+        }
+        else if (t.monitor.load (std::memory_order_relaxed))
+        {
+            juce::FloatVectorOperations::add (outL, inL, n);
+            juce::FloatVectorOperations::add (outR, inR, n);
+        }
+
+    }
+
+    // Recording was taken above, before the plugins, so takes are always the clean input.
+    if (e.inserts != nullptr)
+        e.inserts->process (outL, outR, n);
+
+    if (t.invert.load (std::memory_order_relaxed))
+    {
+        juce::FloatVectorOperations::negate (outL, outL, n);
+        juce::FloatVectorOperations::negate (outR, outR, n);
+    }
+
+    bool anyPre = false;
+    for (auto& r : e.routes)
+        anyPre = anyPre || r.edge->preFader.load (std::memory_order_relaxed);
+    t.hasPre = anyPre;
+    if (anyPre)
+    {
+        juce::FloatVectorOperations::copy (t.preL.data(), outL, n);
+        juce::FloatVectorOperations::copy (t.preR.data(), outR, n);
+    }
+
+    applyFader (e, outL, outR, n, t.gain.load (std::memory_order_relaxed), stereo, playing);
+    t.outputMeter.push (0, outL, n);
+    t.outputMeter.push (1, outR, n);
+
+    if (timed)
+    {
+        const auto taken = (float) juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - started);
+        t.cost += (taken - t.cost) * 0.1f;
+    }
+}
+
+void AudioEngine::renderEntries() noexcept
+{
+    const bool canShare = workers.getNumThreads() > 0 && useAllCores.load (std::memory_order_relaxed);
+    const float threshold = sharingThreshold.load (std::memory_order_relaxed);
+    int first = 0;
+    for (const int last : plan->stageEnds)
+    {
+        int heavy = 0;
+        float cost = 0.0f;
+        if (canShare)
+            for (int i = first; i < last; ++i)
+                if (const auto& e = plan->entries[(size_t) plan->order[(size_t) i]]; e.inserts != nullptr || e.instrument != nullptr)
+                {
+                    ++heavy;
+                    cost += e.track->cost;
+                }
+
+        if (heavy > 1 && cost >= threshold)
+        {
+            workers.run (first, last, [] (void* self, int item, int worker) noexcept
+            {
+                auto& engine = *static_cast<AudioEngine*> (self);
+                engine.renderEntry (engine.plan->entries[(size_t) engine.plan->order[(size_t) item]], engine.trackMidi[(size_t) worker]);
+            }, this);
+            sharedCount.fetch_add (1, std::memory_order_relaxed);
+        }
+        else
+        {
+            for (int i = first; i < last; ++i)
+                renderEntry (plan->entries[(size_t) plan->order[(size_t) i]], trackMidi[0]);
+        }
+
+        // Mixing always happens here and in the same order, so the sums come out identical however the work was shared.
+        for (int i = first; i < last; ++i)
+        {
+            auto& e = plan->entries[(size_t) plan->order[(size_t) i]];
+            auto& t = *e.track;
+            for (auto& r : e.routes)
+            {
+                const bool pre = t.hasPre && r.edge->preFader.load (std::memory_order_relaxed);
+                send (e, r, pre ? t.preL.data() : t.outL.data(), pre ? t.preR.data() : t.outR.data(), slice.n, pre && t.silent, slice.playing);
+            }
+        }
+        first = last;
+    }
+}
+
 void AudioEngine::processSlice (const float* const* in, int numIn, float* const* out, int numOut,
                                 int offset, int n) noexcept
 {
@@ -698,133 +901,13 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
 
     collectLiveMidi (n);
 
-    // A short ramp hides the discontinuity when playback starts or stops mid-waveform.
-    const int ramp = juce::jmin (n, 256);
-
-    const auto inputPointer = [&] (int physical) noexcept -> const float*
-    {
-        if (physical < 0 || physical >= maxInputs)
-            return silence;
-        const int packed = inputMap[(size_t) physical];
-        return packed >= 0 && packed < numIn && in[packed] != nullptr ? in[packed] + offset : silence;
-    };
+    slice = { in, numIn, offset, n, captureFrames, playing, capture };
 
     if (const int channel = tuner.channel.load (std::memory_order_relaxed); channel >= 0)
         tuner.push (inputPointer (channel), n);
 
     if (plan != nullptr)
-    {
-        juce::int64 missing = 0;
-
-        for (auto& e : plan->entries)
-        {
-            auto& t = *e.track;
-            const bool stereo = t.stereo.load (std::memory_order_relaxed);
-            const auto readPos = playPos + e.getReadAhead();
-            applyParameters (e, playing);
-
-            if (e.isBus)
-            {
-                juce::FloatVectorOperations::copy (trackL, t.busL.data(), n);
-                juce::FloatVectorOperations::copy (trackR, t.busR.data(), n);
-                juce::FloatVectorOperations::clear (t.busL.data(), n);
-                juce::FloatVectorOperations::clear (t.busR.data(), n);
-            }
-            else
-            {
-                const int firstInput = t.inputChannel.load (std::memory_order_relaxed);
-                const float* inL = inputPointer (firstInput);
-                const float* inR = stereo ? inputPointer (firstInput + 1) : inL;
-
-                t.inputMeter.push (0, inL, n);
-                t.inputMeter.push (1, inR, n);
-
-                if (playing)
-                    missing += t.playback.read (generation, readPos, trackL, trackR, n);
-                else
-                    t.playback.discardStale (generation);
-
-                const bool recordingThis = capture && e.take != nullptr;
-
-                if (! playing || recordingThis)      // a recording track plays its input, not old clips
-                {
-                    juce::FloatVectorOperations::clear (trackL, n);
-                    juce::FloatVectorOperations::clear (trackR, n);
-                }
-                else
-                {
-                    // Nothing from before the start point is heard, and a start in mid-song ramps up over 256 samples.
-                    for (int i = 0; i < n && readPos + i < startPos + 256; ++i)
-                    {
-                        const auto since = readPos + i - startPos;
-                        const float g = since < 0 ? 0.0f : startPos > 0 ? (float) since / 256.0f : 1.0f;
-                        trackL[i] *= g;
-                        trackR[i] *= g;
-                    }
-
-                    if (stopping)
-                    {
-                        for (int i = 0; i < ramp; ++i)
-                        {
-                            const float g = 1.0f - (float) (i + 1) / (float) ramp;
-                            trackL[i] *= g;
-                            trackR[i] *= g;
-                        }
-                        juce::FloatVectorOperations::clear (trackL + ramp, n - ramp);
-                        juce::FloatVectorOperations::clear (trackR + ramp, n - ramp);
-                    }
-                }
-
-                if (recordingThis)
-                    e.take->push (capturePos, inL, inR, captureFrames);
-
-                if (e.instrument != nullptr)
-                {
-                    juce::FloatVectorOperations::clear (trackL, n);
-                    juce::FloatVectorOperations::clear (trackR, n);
-                    playInstrument (e, readPos, playing, n);
-                }
-                else if (t.monitor.load (std::memory_order_relaxed))
-                {
-                    juce::FloatVectorOperations::add (trackL, inL, n);
-                    juce::FloatVectorOperations::add (trackR, inR, n);
-                }
-
-            }
-
-            // Recording was taken above, before the plugins, so takes are always the clean input.
-            if (e.inserts != nullptr)
-                e.inserts->process (trackL, trackR, n);
-
-            if (t.invert.load (std::memory_order_relaxed))
-            {
-                juce::FloatVectorOperations::negate (trackL, trackL, n);
-                juce::FloatVectorOperations::negate (trackR, trackR, n);
-            }
-
-            bool anyPre = false;
-            for (auto& r : e.routes)
-                anyPre = anyPre || r.edge->preFader.load (std::memory_order_relaxed);
-            if (anyPre)
-            {
-                juce::FloatVectorOperations::copy (preL, trackL, n);
-                juce::FloatVectorOperations::copy (preR, trackR, n);
-            }
-
-            applyFader (e, trackL, trackR, n, t.gain.load (std::memory_order_relaxed), stereo, playing);
-            t.outputMeter.push (0, trackL, n);
-            t.outputMeter.push (1, trackR, n);
-
-            for (auto& r : e.routes)
-            {
-                const bool pre = r.edge->preFader.load (std::memory_order_relaxed);
-                send (e, r, pre ? preL : trackL, pre ? preR : trackR, n, pre && t.silent, playing);
-            }
-        }
-
-        if (missing > 0)
-            dropoutFrames.fetch_add (missing, std::memory_order_relaxed);
-    }
+        renderEntries();
 
     // Master ------------------------------------------------------------------
     const float masterLevel = masterGain.load (std::memory_order_relaxed);

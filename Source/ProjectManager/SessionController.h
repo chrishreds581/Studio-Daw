@@ -30,6 +30,22 @@ public:
     juce::Result save();
     juce::Result saveCopyTo (const juce::File& newSessionFile);
 
+    /** Writes unsaved changes to a file beside the session, in case of a crash. Does nothing if there are none. */
+    juce::Result autosave();
+    bool needsAutosave() const                    { return dirty && ! isRecording() && (changedSinceAutosave || ! getAutosaveFile (file).existsAsFile()); }
+    /** True if 581 closed unexpectedly with changes to this session that were never saved. */
+    static bool hasUnsavedWork (const juce::File& sessionFile);
+    /** Opens a session with those changes. It counts as unsaved until save() is called. */
+    juce::Result openUnsavedWork (const juce::File& sessionFile);
+    /** Call when the user decides against saving. Changes to a saved session move to its backups. */
+    static void discardUnsavedWork (const juce::File& sessionFile);
+
+    /** Earlier versions of this session, newest first. One is kept when saving, at most every five minutes. */
+    std::vector<juce::File> getBackups() const;
+    /** Replaces what is open with an earlier version. The session file itself changes only when saved. */
+    juce::Result openBackup (const juce::File& backup);
+    static constexpr int maxBackups = 30;
+
     const SessionData& getData() const noexcept   { return data; }
     const juce::File& getFile() const noexcept    { return file; }
     juce::File getAudioFolder() const             { return file.getSiblingFile ("Audio"); }
@@ -168,6 +184,11 @@ private:
     void writeMoves (Touch&);
     void assignControl (const juce::String& id, const juce::String& target, float value);
     void recoverTakes();
+    juce::Result openFrom (const juce::File& source, const juce::File& sessionFile);
+    juce::Result writeSession();
+    static juce::File getAutosaveFile (const juce::File& f) { return f.getSiblingFile ("." + f.getFileNameWithoutExtension() + ".autosave"); }
+    static std::vector<juce::File> findBackups (const juce::File& sessionFile);
+    static juce::File nameBackup (const juce::File& sessionFile, juce::Time);
     std::shared_ptr<PluginSlot> instantiate (const InsertData&, double rate, juce::String& error);
     void loadPlugins();
     void capturePluginStates();
@@ -196,7 +217,7 @@ private:
     std::vector<Step> undoSteps, redoSteps;
     std::map<juce::String, std::shared_ptr<juce::AudioFormatReader>> readers;     // used for playback by the disk thread only
     juce::String previewTrack;
-    bool dirty = false, masterBypassed = false;
+    bool dirty = false, changedSinceAutosave = false, masterBypassed = false;
     int recoveredTakes = 0;
     juce::StringArray missingFiles;
     juce::String warning;

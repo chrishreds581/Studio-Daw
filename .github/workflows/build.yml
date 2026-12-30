@@ -65,8 +65,43 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc Installers\Windows\StudioForgePro.iss
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(StudioForgePro VERSION ([0-9.]+)').Groups[1].Value
+          & $iscc "/DAppVersion=$version" Installers\Windows\StudioForgePro.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, open and uninstall
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($what, $ok) { if ($ok) { "ok: $what" } else { throw "FAILED: $what" } }
+          $setup = (Get-Item 581-Windows-Setup.exe).FullName
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=desktopicon /LOG=install.txt' -Wait -PassThru
+          Check 'installer finished' ($p.ExitCode -eq 0)
+          $exe = "$env:ProgramFiles\581\581.exe"
+          Check 'app installed' (Test-Path $exe)
+          Check 'shortcuts made' ((Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\581\581.lnk") -and (Test-Path "$env:PUBLIC\Desktop\581.lnk"))
+          Check 'sessions open with 581' ((Get-ItemProperty 'HKLM:\Software\Classes\StudioForgePro.Session\shell\open\command').'(default)' -like '*581.exe*')
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          Check 'app opens and stays open' (-not $app.HasExited)
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD\opened.png")
+          Stop-Process $app -Force
+          Start-Sleep 2
+          # Installing again over the top must work too, as it does for an update
+          Check 'updates in place' ((Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru).ExitCode -eq 0)
+          Start-Process "$env:ProgramFiles\581\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe); ++$i) { Start-Sleep 1 }
+          Check 'uninstalled' (-not (Test-Path $exe))
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.config == 'Release'
+        with:
+          name: opened-windows
+          path: opened.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: 581-Windows-${{ matrix.config }}

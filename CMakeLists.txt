@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must be set before project(). 10.13 covers every 2015 Mac; see Documentation/COMPATIBILITY.md.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Oldest supported macOS")
 
-project(StudioForgePro VERSION 0.1.0 LANGUAGES C CXX)
+project(StudioForgePro VERSION 0.10.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,7 @@ set(SF_CORE_SOURCES
     Source/AudioEngine/AudioEngine.cpp
     Source/AudioEngine/DeviceController.cpp
     Source/AudioEngine/PlaybackStream.cpp
+    Source/AudioEngine/WorkerPool.cpp
     Source/AudioRecording/RecordingTake.cpp
     Source/Instruments/BuiltInInstruments.cpp
     Source/MIDI/MidiEngine.cpp
@@ -127,7 +128,7 @@ set_target_properties(StudioForgePro PROPERTIES XCODE_GENERATE_SCHEME ON XCODE_S
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame

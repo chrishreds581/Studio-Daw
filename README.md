@@ -32,6 +32,8 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
+- Plugins shared between processor cores, so heavy songs play without dropouts
+- Autosave every minute, earlier versions to go back to, and unsaved work offered back after a crash
 - Recovery when an interface is unplugged, and recovery of takes after a crash
 - A **Master** page (F4): loudness in LUFS, true peak, spectrum, stereo picture, and a finished song to compare with at matched loudness
 - Five themes and a designer for your own, on the **Look** button: colours, panel material, fader caps, knobs, LED or smooth meters, VU meters, wood, channel width, and an interface size from 80% to 200%

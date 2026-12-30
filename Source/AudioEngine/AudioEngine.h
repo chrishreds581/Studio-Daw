@@ -1,5 +1,6 @@
 #pragma once
 #include "TrackRuntime.h"
+#include "WorkerPool.h"
 #include "../AudioRecording/RecordingTake.h"
 #include "../PluginHost/PluginSlot.h"
 #include "../MIDI/MidiEngine.h"
@@ -136,6 +137,16 @@ public:
     std::atomic<float> masterGain { 1.0f };
     PeakMeter masterMeter;
 
+    /** Shares tracks and buses between processor cores when their plugins are heavy enough to be worth it. The result
+        is the same to the last bit either way. */
+    std::atomic<bool> useAllCores { true };
+    /** Seconds of plugin work in one go that make sharing worthwhile. */
+    std::atomic<float> sharingThreshold { 0.00015f };
+    int getNumHelperThreads() const noexcept       { return workers.getNumThreads(); }
+    juce::int64 getSharedCount() const noexcept    { return sharedCount.load(); }     // how often work was shared
+    /** Overrides the number of helper threads; for tests. Takes effect when the device next starts. */
+    int helperThreads = -1;
+
     TunerTap tuner;
     StereoTap masterInput, masterOutput;           // before and after the master's plugins
 
@@ -172,7 +183,23 @@ public:
     void audioDeviceStopped() override;
 
 private:
-    struct RenderPlan { std::vector<PlanEntry> entries; PlanEntry master; std::shared_ptr<MidiTake> midiTake; std::shared_ptr<const ReferenceTrack> reference; };
+    struct RenderPlan
+    {
+        std::vector<PlanEntry> entries;
+        PlanEntry master;
+        std::shared_ptr<MidiTake> midiTake;
+        std::shared_ptr<const ReferenceTrack> reference;
+        std::vector<int> order, stageEnds;           // entries in stages; those in one stage don't depend on each other
+        void findStages();
+    };
+
+    /** What everything working on the current slice needs to know. */
+    struct Slice
+    {
+        const float* const* in = nullptr;
+        int numIn = 0, offset = 0, n = 0, captureFrames = 0;
+        bool playing = false, capture = false;
+    };
 
     struct Command
     {
@@ -200,10 +227,13 @@ private:
     void applyParameters (const PlanEntry&, bool playing) noexcept;
     void send (PlanEntry&, const Route&, const float* left, const float* right, int n, bool muted, bool playing) noexcept;
     juce::int64 timelineAt (juce::int64 stream, bool playing) const noexcept { return playing ? activeLoop.map (juce::jmax (stream, startPos)) : position.load (std::memory_order_relaxed); }
+    const float* inputPointer (int physical) const noexcept;
+    void renderEntry (PlanEntry&, juce::MidiBuffer&) noexcept;
+    void renderEntries() noexcept;
     void addClicks (int n) noexcept;
     void playReference (bool playing, int n) noexcept;
     void collectLiveMidi (int n) noexcept;
-    void playInstrument (PlanEntry&, juce::int64 readPos, bool playing, int n) noexcept;
+    void playInstrument (PlanEntry&, juce::MidiBuffer&, juce::int64 readPos, bool playing, int n) noexcept;
     void finishTakes() noexcept;
     void enterStopped() noexcept;
 
@@ -226,9 +256,12 @@ private:
     Command pendingStart;
     bool hasPendingStart = false;
     std::array<int, maxInputs> inputMap {};      // physical channel -> packed callback index, or -1
-    alignas (32) float trackL[maxSlice], trackR[maxSlice], mixL[maxSlice], mixR[maxSlice], silence[maxSlice] {};
-    alignas (32) float preL[maxSlice], preR[maxSlice], edgeL[maxSlice], edgeR[maxSlice];
-    juce::MidiBuffer liveMidi, trackMidi;
+    alignas (32) float mixL[maxSlice], mixR[maxSlice], silence[maxSlice] {};
+    alignas (32) float edgeL[maxSlice], edgeR[maxSlice];
+    juce::MidiBuffer liveMidi;
+    std::array<juce::MidiBuffer, WorkerPool::maxThreads + 1> trackMidi;       // one for each thread
+    Slice slice;
+    WorkerPool workers;
     double callbackTime = 0.0;
     juce::SmoothedValue<float> masterSmoothed;
     float referenceMix = 0.0f, referenceLevel = 1.0f, compareLevel = 1.0f;
@@ -236,7 +269,7 @@ private:
 
     // Published
     std::atomic<State> state { State::stopped };
-    std::atomic<juce::int64> position { 0 }, streamPosition { 0 }, dropoutFrames { 0 };
+    std::atomic<juce::int64> position { 0 }, streamPosition { 0 }, dropoutFrames { 0 }, sharedCount { 0 };
     std::atomic<juce::uint64> callbackCount { 0 };
     std::atomic<juce::uint32> adoptedGeneration { 0 };
     std::atomic<double> sampleRate { 0.0 };

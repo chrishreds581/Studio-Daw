@@ -9,6 +9,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 ditto "$APP" "$STAGE/$(basename "$APP")"
 ln -s /Applications "$STAGE/Applications"
+cp "$(dirname "$0")/Read me first.txt" "$STAGE/"
 
 ENTITLEMENTS="$STAGE/.entitlements.plist"
 cat > "$ENTITLEMENTS" <<'PLIST'

@@ -23,7 +23,7 @@ static void setIcon (juce::DrawableButton& b, const juce::Path& path, juce::Colo
 class AudioSettingsPanel final : public juce::Component
 {
 public:
-    AudioSettingsPanel (DeviceController& d, SessionController& s)
+    AudioSettingsPanel (DeviceController& d, SessionController& s, AudioEngine& e, juce::PropertiesFile& settings)
         : selector (d.getManager(), 0, 64, 1, 2, true, false, true, false)
     {
         depthLabel.setText ("Record as", juce::dontSendNotification);
@@ -42,17 +42,33 @@ public:
         offset.setTooltip ("Corrects interfaces that report the wrong latency. Raise it if new takes sound late.");
         offset.onValueChange = [&s, this] { s.setRecordOffset ((int) offset.getValue()); };
 
+        cores.setButtonText ("Share plugins between processor cores");
+        cores.setTooltip ("Lets heavy songs run without dropouts. Turn it off only if a plugin misbehaves.");
+        cores.setToggleState (e.useAllCores.load(), juce::dontSendNotification);
+        cores.onClick = [&e, &settings, this]
+        {
+            e.useAllCores.store (cores.getToggleState());
+            settings.setValue ("useAllCores", cores.getToggleState());
+        };
+
+        version.setText ("581 version " JUCE_APPLICATION_VERSION_STRING, juce::dontSendNotification);
+        version.setJustificationType (juce::Justification::centredRight);
+        look::follow (version, juce::Label::textColourId, [] { return colours::dimText; });
+
         depth.setEnabled (! s.isRecording());
         offset.setEnabled (! s.isRecording());
 
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &selector, &depthLabel, &depth, &offsetLabel, &offset })
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &selector, &depthLabel, &depth, &offsetLabel, &offset, &cores, &version })
             addAndMakeVisible (c);
-        setSize (560, 580);
+        setSize (560, 610);
     }
 
     void resized() override
     {
         auto r = getLocalBounds().reduced (12);
+        auto last = r.removeFromBottom (30);
+        version.setBounds (last.removeFromRight (150));
+        cores.setBounds (last);
         auto row = r.removeFromBottom (30);
         offsetLabel.setBounds (row.removeFromLeft (190));
         offset.setBounds (row.removeFromLeft (220).reduced (0, 2));
@@ -67,6 +83,8 @@ private:
     juce::Label depthLabel, offsetLabel;
     juce::ComboBox depth;
     juce::Slider offset;
+    juce::ToggleButton cores;
+    juce::Label version;
     juce::TooltipWindow tooltips { this };
 };
 
@@ -109,7 +127,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     };
 
     button (newButton,      "New session", [this] { newSession(); });
-    button (openButton,     "Open a session", [this] { showOpenDialog(); });
+    button (openButton,     "Open a session, a recent one, or an earlier version of this one", [this] { showOpenMenu(); });
     button (saveButton,     "Save (Ctrl/Cmd+S)", [this] { save(); });
     button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
     button (exportButton,   "Export the song or its stems as WAV, AIFF, FLAC or MP3", [this] { exportMix(); });
@@ -238,6 +256,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     pluginUi.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
     pluginHost.startScan (false);        // picks up anything installed since last time
 
+    engine.useAllCores.store (settings.getBoolValue ("useAllCores", true));
     session.addChangeListener (this);
     devices.addChangeListener (this);
 
@@ -246,6 +265,8 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
         openSession (last);        // the last run ended mid-recording: bring that take back
     else
         session.createNew (makeUntitledFile());
+    if (settings.getValue ("lastSession").isNotEmpty() && SessionController::hasUnsavedWork (last))
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), last] { if (safe != nullptr) safe->openSession (last); });
 
     page = (Page) juce::jlimit (0, 2, settings.getIntValue ("page", 0));
     setSize (1280, 760);
@@ -307,10 +328,15 @@ void MainComponent::confirmClose (std::function<void()> proceed)
         return showMessage ("Recording in progress", "Stop recording first.");
 
     if (! session.isDirty() || session.getData().tracks.empty())
+    {
+        if (session.isDirty())
+            SessionController::discardUnsavedWork (session.getFile());
         return proceed();
+    }
 
     using Button = juce::MessageBoxButtonOptions;
     const auto options = juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
         .withTitle ("Save changes?")
         .withMessage ("\"" + session.getFile().getFileNameWithoutExtension() + "\" has unsaved changes.")
         .withButton (Button ("Save", 1).withPreferredAction())
@@ -325,6 +351,8 @@ void MainComponent::confirmClose (std::function<void()> proceed)
         if (choice == 1)
             if (auto r = safe->session.save(); r.failed())
                 return safe->report (r);
+        if (choice == 2)
+            SessionController::discardUnsavedWork (safe->session.getFile());
         proceed();
     });
 }
@@ -347,17 +375,99 @@ void MainComponent::showOpenDialog()
     });
 }
 
+void MainComponent::showOpenMenu()
+{
+    juce::PopupMenu m, backups;
+    m.addItem ("Open...", [this] { showOpenDialog(); });
+    m.addSeparator();
+    m.addSectionHeader ("Recent");
+    bool any = false;
+    for (auto& path : juce::StringArray::fromLines (settings.getValue ("recentSessions")))
+        if (const juce::File f (path); path.isNotEmpty() && f.existsAsFile() && f != session.getFile())
+        {
+            m.addItem (f.getFileNameWithoutExtension(), [this, f] { confirmClose ([this, f] { openSession (f); }); });
+            any = true;
+        }
+    if (! any)
+        m.addItem ("Nothing yet", false, false, nullptr);
+    for (auto& b : session.getBackups())
+        backups.addItem (b.getLastModificationTime().formatted ("%d %b %Y, %H:%M"), [this, b] { confirmClose ([this, b]
+        {
+            session.stop();
+            report (session.openBackup (b));
+        }); });
+    m.addSeparator();
+    m.addSubMenu ("Earlier versions of this session", backups, backups.getNumItems() > 0);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (openButton));
+}
+
+void MainComponent::rememberSession (const juce::File& f)
+{
+    settings.setValue ("lastSession", f.getFullPathName());
+    auto recent = juce::StringArray::fromLines (settings.getValue ("recentSessions"));
+    recent.removeEmptyStrings();
+    recent.removeString (f.getFullPathName());
+    recent.insert (0, f.getFullPathName());
+    recent.removeRange (10, recent.size());
+    settings.setValue ("recentSessions", recent.joinIntoString ("\n"));
+}
+
+void MainComponent::autosave()
+{
+    // Reading every plugin's settings can take a moment, so wait for a pause in playing if one comes soon.
+    const auto waited = juce::Time::getMillisecondCounter() - lastAutosave;
+    if (waited < 60000 || (waited < 300000 && engine.getState() != AudioEngine::State::stopped) || juce::Component::isMouseButtonDownAnywhere())
+        return;
+    lastAutosave = juce::Time::getMillisecondCounter();
+    if (! session.needsAutosave())
+        return;
+    if (session.autosave().wasOk())
+    {
+        settings.setValue ("lastSession", session.getFile().getFullPathName());
+        settings.saveIfNeeded();                // needed to find it again after a crash
+    }
+}
+
 void MainComponent::openSession (const juce::File& f)
 {
+    if (SessionController::hasUnsavedWork (f))
+    {
+        using Button = juce::MessageBoxButtonOptions;
+        const auto options = juce::MessageBoxOptions()
+        .withIconType (juce::MessageBoxIconType::NoIcon)
+            .withTitle ("Restore unsaved changes?")
+            .withMessage ("581 closed unexpectedly while \"" + f.getFileNameWithoutExtension() + "\" had changes that weren't saved. They were kept.")
+            .withButton (Button ("Restore", 1).withPreferredAction())
+            .withButton (Button (f.existsAsFile() ? "Open Last Save" : "Discard", 2))
+            .withAssociatedComponent (this);
+        return juce::AlertWindow::showAsync (options, [safe = juce::Component::SafePointer<MainComponent> (this), f] (int choice)
+        {
+            if (safe == nullptr)
+                return;
+            if (choice == 2)
+            {
+                SessionController::discardUnsavedWork (f);
+                if (f.existsAsFile())
+                    safe->finishOpening (f, false);
+            }
+            else if (choice == 1)
+                safe->finishOpening (f, true);
+        });
+    }
+    finishOpening (f, false);
+}
+
+void MainComponent::finishOpening (const juce::File& f, bool unsavedWork)
+{
     session.stop();
-    if (auto r = session.open (f); r.failed())
+    if (auto r = unsavedWork ? session.openUnsavedWork (f) : session.open (f); r.failed())
     {
         if (session.getFile() == juce::File())
             session.createNew (makeUntitledFile());
         return report (r);
     }
 
-    settings.setValue ("lastSession", f.getFullPathName());
+    rememberSession (f);
     if (session.getData().hasAudio())
         devices.ensureSampleRate (session.getData().sampleRate);
 
@@ -379,7 +489,7 @@ void MainComponent::save()
 
     const auto r = session.save();
     if (r.wasOk())
-        settings.setValue ("lastSession", session.getFile().getFullPathName());
+        rememberSession (session.getFile());
     report (r);
 }
 
@@ -396,7 +506,10 @@ void MainComponent::saveAs()
         const auto name = f.getFileNameWithoutExtension();
         if (f.getParentDirectory().getFileName() != name)
             f = f.getSiblingFile (name).getChildFile (name + ".sforge");
-        report (session.saveCopyTo (f.withFileExtension ("sforge")));
+        const auto r = session.saveCopyTo (f.withFileExtension ("sforge"));
+        if (r.wasOk())
+            rememberSession (session.getFile());
+        report (r);
     });
 }
 
@@ -441,7 +554,7 @@ void MainComponent::startExport (const SessionController::ExportRequest& request
 void MainComponent::showAudioSettings()
 {
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new AudioSettingsPanel (devices, session));
+    o.content.setOwned (new AudioSettingsPanel (devices, session, engine, settings));
     o.dialogTitle = "Audio Settings";
     o.dialogBackgroundColour = colours::panel;
     o.componentToCentreAround = this;
@@ -999,6 +1112,7 @@ void MainComponent::timerCallback()
 
     if (++ticks % 10 == 0)
     {
+        autosave();
         using S = DeviceController::Status;
         const auto status = devices.getStatus();
         const auto prefix = status == S::fallback ? "Using a substitute device: " : status == S::recovering ? "Reconnecting: " : "";

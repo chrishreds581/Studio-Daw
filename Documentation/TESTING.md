@@ -33,9 +33,12 @@
 | Themes | Text in every built-in theme is readable against its background; theme files come back exactly and damaged ones are refused or corrected; applying a theme reaches everything on screen |
 | Meters | VU needles read 0 at -18 dBFS and take 0.3 s to get there; level meters hold and release peaks; 32 channels of meters are timed |
 | Load | 64 tracks without a dropout |
+| Cores | Songs with plugins, buses and sends come out identical to the last bit whether or not work is shared; the worker pool does everything exactly once. Most other tests also run with work shared |
+| Unsaved work | Survives a crash, for saved and never-saved sessions; damaged files are refused; earlier versions are kept, spaced out and limited |
+| Installers | On GitHub, the Windows installer is run, the app opened, updated in place and removed; the Mac DMG is mounted, the app copied, its signature and version checked, and opened |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering` or `Themes` runs one group.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering`, `Themes` or `Performance` runs one group. With `SF_SOAK_MINUTES=30`, the last also records two tracks for 30 simulated minutes over a playing song and compares every sample; that last passed on Linux on 2026-12-29.
 
 ## What this can't show
 

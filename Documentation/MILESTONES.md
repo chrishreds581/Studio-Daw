@@ -13,7 +13,7 @@ A feature is listed as done only when it is implemented and tested.
 | 7 | Guitar environment | Tuner, bass rig, and studio EQs and compressors done and tested; guitar amps, cabinets, pedalboard and one-step reamping were set aside for now |
 | 8 | Mastering | Done and tested; see what is missing below |
 | 9 | Graphics and themes | Done and tested; see what is missing below |
-| 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
+| 10 | Optimisation, testing, installers | Work shared between processor cores, autosave and backups, long stress runs, and installers that are installed, opened and removed by the automatic checks. Hands-on checks with real interfaces are still needed |
 
 ## Known limits of plugin hosting
 
@@ -24,6 +24,13 @@ A feature is listed as done only when it is implemented and tested.
 - Bypassed plugins keep running, so that switching them is smooth. They still use CPU.
 
 - Moves made in a plugin's own window aren't recorded as automation. Draw them instead; the setting you last moved is at the top of the plugin's list.
+
+## Known limits of performance and stability
+
+- Work is shared between cores one track or bus at a time. One channel with a very heavy chain of plugins still has to fit on a single core, and so does the master.
+- Up to 8 cores are used.
+- A plugin that crashes while playing takes 581 with it. Autosave limits the loss to about a minute of changes when stopped, or five while playing.
+- The builds aren't signed with a paid Apple or Microsoft certificate, so both systems warn on first launch.
 
 ## Known limits of graphics and themes
 

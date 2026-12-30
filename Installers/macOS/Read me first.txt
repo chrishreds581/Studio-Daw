@@ -1,0 +1,14 @@
+Installing 581
+
+1. Drag 581 onto the Applications folder in this window.
+2. Open 581 from Applications.
+
+If macOS says it can't check the app for malware, that is because it isn't signed with a paid Apple
+certificate. To open it anyway:
+
+1. Click Done, not Move to Trash.
+2. Open System Settings, choose Privacy & Security, and scroll down.
+3. Beside the message about 581, click Open Anyway. You only need to do this once.
+
+The first time you open 581, allow it to use the microphone. macOS uses that permission for every
+audio interface, and without it recordings are silent.

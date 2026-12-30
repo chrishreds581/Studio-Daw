@@ -585,6 +585,8 @@ public:
 
     void runTest() override
     {
+        testUnsavedWork();
+        testBackups();
         testUnplugAndReplug();
         testCrashRecovery();
         testThreadedStress();
@@ -734,6 +736,112 @@ private:
         device.close();
         folder.deleteRecursively();
     }
+
+    void testUnsavedWork()
+    {
+        beginTest ("Unsaved changes survive a crash, and only unsaved ones are offered back");
+        const auto folder = juce::File::createTempFile ("sf-unsaved");
+        const auto file = folder.getChildFile ("Song.sforge");
+        juce::String id;
+        {
+            Rig rig;
+            auto& s = rig.session;
+            s.createNew (file);
+            expect (! s.needsAutosave() && s.autosave().wasOk());
+            expect (! SessionController::hasUnsavedWork (file));
+
+            id = s.addTrack ("Riff");
+            expect (s.needsAutosave() && s.autosave().wasOk());
+            expect (! s.needsAutosave() && s.isDirty());                 // still unsaved, but safe
+            expect (! file.existsAsFile() && SessionController::hasUnsavedWork (file));
+        }
+        {
+            Rig rig;                                                     // after a crash, a session that was never saved
+            auto& s = rig.session;
+            expect (s.openUnsavedWork (file).wasOk());
+            expect (s.getTrack (id) != nullptr && s.isDirty() && s.getFile() == file);
+            expect (SessionController::hasUnsavedWork (file));           // a second crash loses nothing either
+            expect (s.save().wasOk());
+            expect (! SessionController::hasUnsavedWork (file) && ! s.isDirty());
+
+            s.editTrack (id, [] (TrackData& t) { t.name = "Louder riff"; });
+            expect (s.autosave().wasOk() && SessionController::hasUnsavedWork (file));
+        }
+        {
+            Rig rig;                                                     // the last save is untouched
+            auto& s = rig.session;
+            expect (s.open (file).wasOk());
+            expectEquals (s.getTrack (id)->name, juce::String ("Riff"));
+            expect (s.openUnsavedWork (file).wasOk());
+            expectEquals (s.getTrack (id)->name, juce::String ("Louder riff"));
+
+            // Deciding against it still leaves a copy among the backups
+            expect (s.open (file).wasOk());
+            SessionController::discardUnsavedWork (file);
+            expect (! SessionController::hasUnsavedWork (file));
+            const auto backups = s.getBackups();
+            expectEquals ((int) backups.size(), 1);
+            if (! backups.empty())
+            {
+                expect (s.openBackup (backups.front()).wasOk());
+                expectEquals (s.getTrack (id)->name, juce::String ("Louder riff"));
+                expect (s.isDirty() && s.getFile() == file);
+            }
+
+            // A damaged autosave is refused and leaves what is open alone
+            file.getSiblingFile (".Song.autosave").replaceWithText ("{ \"half a fi");
+            expect (s.openUnsavedWork (file).failed());
+            expectEquals (s.getTrack (id)->name, juce::String ("Louder riff"));
+        }
+        const auto never = folder.getChildFile ("Never").getChildFile ("Never.sforge");
+        {
+            Rig rig;
+            rig.session.createNew (never);
+            rig.session.addTrack();
+            expect (rig.session.autosave().wasOk());
+            SessionController::discardUnsavedWork (never);
+            expect (! never.getParentDirectory().exists());              // no litter
+        }
+        folder.deleteRecursively();
+    }
+
+    void testBackups()
+    {
+        beginTest ("Saving keeps earlier versions, spaced out and limited in number");
+        const auto folder = juce::File::createTempFile ("sf-backups");
+        const auto file = folder.getChildFile ("Song.sforge"), other = folder.getChildFile ("Song 2.sforge");
+        Rig rig;
+        auto& s = rig.session;
+        s.createNew (other);
+        s.addTrack();
+        expect (s.save().wasOk() && s.save().wasOk());                   // makes a backup that isn't Song's
+
+        s.createNew (file);
+        const auto id = s.addTrack ("Take 0");
+        expect (s.save().wasOk());
+        expect (s.getBackups().empty());
+        const auto now = juce::Time::getCurrentTime();
+        for (int i = 1; i <= 40; ++i)
+        {
+            // As if each save were ten minutes after the last
+            file.setLastModificationTime (now - juce::RelativeTime::minutes (10 * (41 - i)));
+            s.editTrack (id, [i] (TrackData& t) { t.name = "Take " + juce::String (i); });
+            expect (s.save().wasOk());
+        }
+        auto backups = s.getBackups();
+        expectEquals ((int) backups.size(), SessionController::maxBackups);
+        const auto before = backups.size();
+        for (int i = 0; i < 3; ++i) expect (s.save().wasOk());           // straight after each other
+        expect (s.getBackups().size() <= before && s.getBackups().front() != file);
+
+        expect (s.openBackup (backups[1]).wasOk());
+        expectEquals (s.getTrack (id)->name, juce::String ("Take 38"));
+        SessionData saved;
+        expect (SessionData::load (file, saved).wasOk());
+        expectEquals (saved.tracks[0].name, juce::String ("Take 40"));   // unchanged until saved
+        expect (s.getBackups().size() >= before);
+        folder.deleteRecursively();
+    }
 };
 static RecoveryTests recoveryTests;
 
@@ -765,6 +873,8 @@ int main (int argc, char** argv)
 
     if (args[0] == "--crash-while-recording")
         return crashWhileRecording (juce::File (args[1]));
+
+    WorkerPool::probe = [] (bool working) { insideCallback = working; };
 
     struct Runner final : juce::UnitTestRunner
     {

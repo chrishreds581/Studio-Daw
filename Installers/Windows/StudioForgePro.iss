@@ -1,8 +1,13 @@
 ; Inno Setup 6 script. Run from the repository root after a Release build in .\build
+#ifndef AppVersion
+  #error Pass the version, as in: ISCC /DAppVersion=1.2.3 Installers\Windows\StudioForgePro.iss
+#endif
 [Setup]
 AppId={{6A3B1B0C-5E0B-4B8E-9C57-2D8F6E1D7A41}
 AppName=581
-AppVersion=0.1.0
+AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+CloseApplications=yes
 AppPublisher=581
 DefaultDirName={autopf}\581
 DefaultGroupName=581

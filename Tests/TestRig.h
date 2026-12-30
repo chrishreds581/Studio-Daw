@@ -71,6 +71,8 @@ struct Rig
         : folder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("sf-" + juce::Uuid().toString())),
           device (rate, inputs, latIn, latOut), session (engine, host)
     {
+        engine.helperThreads = 3;               // so that every test also exercises sharing work between cores
+        engine.sharingThreshold = 0.0f;
         device.open ({}, {}, rate, 256);
         device.start (&engine);
         session.createNew (folder.getChildFile ("Test.sforge"));

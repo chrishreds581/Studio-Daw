@@ -19,6 +19,7 @@ The engine has no dependency on the UI, and the tests run it without one.
 | Message | UI, session edits, transport requests | wait for the audio thread |
 | Disk | reads clips, writes takes, frees retired objects | be needed for a callback to finish |
 | Audio | mixes, captures, meters | allocate, lock, or touch files |
+| Helpers (up to 7) | render tracks and buses for the audio thread | the same as the audio thread |
 
 They communicate in four ways:
 
@@ -27,7 +28,17 @@ They communicate in four ways:
 - **Track lists** are immutable `RenderPlan`s swapped through one atomic pointer. The audio thread hands old plans to the disk thread for deletion.
 - **Audio** moves through `ChunkFifo`, a wait-free queue of 1024-frame chunks filled and read in place.
 
-One exception is outside our code: `juce::AudioDeviceManager` takes a normally uncontended lock around each callback, and sizes one buffer in the first callback after a device opens. Replacing it is under consideration for Milestone 10.
+One exception is outside our code: `juce::AudioDeviceManager` takes a normally uncontended lock around each callback, and sizes one buffer in the first callback after a device opens.
+
+## Sharing work between cores
+
+`RenderPlan::findStages` sorts tracks and buses into stages, where nothing in a stage depends on anything else in it. If a stage has at least two channels with plugins, and those took more than 0.15 ms recently, `WorkerPool` shares it between the audio thread and its helpers. Rendering a channel touches only that channel's own buffers. The audio thread then does all the mixing itself, always in the same order, so the result doesn't depend on who did what.
+
+Helpers sleep on the operating system's semaphore. They ask for real-time priority and, on macOS, join the audio device's workgroup, which is what keeps them on fast cores on Apple Silicon.
+
+## Autosave and backups
+
+Changes are written to a hidden `.Name.autosave` file beside the session, which is deleted when the session is saved. Finding one that is newer than the session means the app closed unexpectedly. Saving first copies the version being replaced into a `Backups` folder.
 
 ## Seeking without locks
 

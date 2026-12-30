@@ -38,6 +38,10 @@ private:
     void scrollBarMoved (juce::ScrollBar*, double newStart) override;
 
     void newSession();
+    void showOpenMenu();
+    void rememberSession (const juce::File&);
+    void finishOpening (const juce::File&, bool unsavedWork);
+    void autosave();
     void showOpenDialog();
     void save();
     void saveAs();
@@ -112,6 +116,7 @@ private:
     juce::StringArray seenMidiInputs;
     int ticks = 0;
     bool frame = false;
+    juce::uint32 lastAutosave = juce::Time::getMillisecondCounter();
     Peaks masterLevels;
     Page page = Page::arrange;
     MasterMonitor monitor;

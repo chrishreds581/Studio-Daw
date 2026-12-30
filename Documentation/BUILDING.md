@@ -21,7 +21,7 @@ Needs Visual Studio 2022 with the C++ workload, and CMake.
 cmake -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" Installers\Windows\StudioForgePro.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.10.0 Installers\Windows\StudioForgePro.iss
 ```
 
 The last line builds the installer and needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The `.exe` also runs on its own.
@@ -42,6 +42,8 @@ The downloads aren't signed with a paid Apple or Microsoft certificate.
 
 - **macOS:** drag the app to Applications and try to open it. Then go to System Settings > Privacy & Security and click **Open Anyway**. On older versions, Control-click the app and choose **Open**. Allow microphone access when asked, or recordings will be silent.
 - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
+
+The version number is set once, in `project(...)` at the top of `CMakeLists.txt`. The Windows installer is made with `ISCC /DAppVersion=<version> Installers\Windows\StudioForgePro.iss`.
 
 With an Apple Developer ID, set `SIGN_IDENTITY` before running `make-dmg.sh`, then notarise the DMG with `xcrun notarytool`.
 
