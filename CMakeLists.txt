@@ -57,9 +57,9 @@ FetchContent_Declare(EIGEN
     GIT_TAG bc3b39870ecb690a623a3f49149a358b95c5781d     # 5.0, the version NAM itself uses
     SOURCE_SUBDIR none)
 FetchContent_MakeAvailable(NAMCORE EIGEN)
-file(GLOB SF_NAM_SOURCES "${namcore_SOURCE_DIR}/NAM/*.cpp" "${namcore_SOURCE_DIR}/NAM/wavenet/*.cpp" "${namcore_SOURCE_DIR}/NAM/standard/a2/*.cpp")
+file(GLOB SF_NAM_SOURCES "${namcore_SOURCE_DIR}/NAM/*.cpp" "${namcore_SOURCE_DIR}/NAM/wavenet/*.cpp")
 # An object library, because each kind of network registers itself and a static library would leave those out.
-add_library(sf_nam OBJECT ${SF_NAM_SOURCES} Source/Guitar/NamModel.cpp)
+add_library(sf_nam OBJECT ${SF_NAM_SOURCES} Source/Guitar/NamModel.cpp Source/Guitar/nam/a2_model.cpp)
 set_target_properties(sf_nam PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(sf_nam BEFORE PRIVATE Source/Guitar/nam)              # our json.hpp comes first
 target_include_directories(sf_nam SYSTEM PRIVATE "${namcore_SOURCE_DIR}" "${namcore_SOURCE_DIR}/NAM" "${eigen_SOURCE_DIR}")
