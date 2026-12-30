@@ -67,12 +67,24 @@ private:
     static juce::Point<float> inLane (const juce::MouseEvent& e) { return e.position.translated (-(float) headerWidth, 0.0f); }
     void paintClip (juce::Graphics&, const TrackData&, const ClipData&);
 
+    // Drawing automation over the clips
+    const juce::String& shownLane() const;
+    std::vector<AutomationPoint> shownPoints() const;
+    float heightOf (float value) const;                          // y of a value on this lane
+    int pointAt (juce::Point<float>) const;
+    void paintAutomation (juce::Graphics&);
+    void automationMouseDown (const juce::MouseEvent&);
+    void automationMouseDrag (const juce::MouseEvent&);
+    void showLaneMenu();
+
     ArrangeEditor& editor;
     bool editing = false;
 
     const TimelineView& view;
     WaveformCache& waveforms;
-    juce::TextButton plugins { "FX" };
+    juce::TextButton plugins { "FX" }, automation { "A" }, laneChooser;
+    std::vector<AutomationPoint> draft;       // while a point is held
+    int held = -1;
     double lastPlayhead = 0.0;
 };
 } // namespace sf

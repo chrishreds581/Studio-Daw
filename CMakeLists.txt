@@ -47,6 +47,9 @@ set(SF_CORE_SOURCES
     Source/AudioRecording/RecordingTake.cpp
     Source/Instruments/BuiltInInstruments.cpp
     Source/MIDI/MidiEngine.cpp
+    Source/Mixer/BuiltInEffects.cpp
+    Source/Mixer/LiveMix.cpp
+    Source/Mixer/MixGraph.cpp
     Source/PluginHost/PluginHost.cpp
     Source/PluginHost/PluginSlot.cpp
     Source/ProjectManager/Session.cpp
@@ -74,6 +77,7 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/UI/ArrangeEditor.cpp
     Source/UI/Main.cpp
     Source/UI/MainComponent.cpp
+    Source/UI/MixerUi.cpp
     Source/UI/PianoRoll.cpp
     Source/UI/PluginUi.cpp
     Source/UI/Timeline.cpp
@@ -87,7 +91,7 @@ target_link_libraries(StudioForgePro
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors
@@ -123,6 +127,6 @@ endforeach()
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
         Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

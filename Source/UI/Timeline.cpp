@@ -97,13 +97,45 @@ TrackRow::TrackRow (PluginUi& p, ArrangeEditor& e, juce::String trackId, int ind
     plugins.setTooltip ("Plugins on this track");
     plugins.onClick = [this] { pluginUi.showTrackMenu (id, plugins); };
     addAndMakeVisible (plugins);
+    automation.setClickingTogglesState (true);
+    automation.setWantsKeyboardFocus (false);
+    automation.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    automation.setTooltip ("Show automation. Click the line to add a point, drag to move it, right-click to remove it.");
+    automation.onClick = [this] { session.editTrack (id, [this] (TrackData& t) { t.shownLane = automation.getToggleState() ? "gain" : ""; }); };
+    addAndMakeVisible (automation);
+    laneChooser.setWantsKeyboardFocus (false);
+    laneChooser.setTooltip ("What the line controls");
+    laneChooser.setColour (juce::TextButton::buttonColourId, colours::field);
+    laneChooser.onClick = [this]
+    {
+        lanes::menu (session, id, shownLane(), [&s = session, trackId = id] (const juce::String& target) { s.editTrack (trackId, [&] (TrackData& t) { t.shownLane = target; }); })
+            .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (laneChooser));
+    };
+    addChildComponent (laneChooser);
 }
 
 void TrackRow::refresh (const juce::StringArray& inputs, bool recording)
 {
     TrackControls::refresh (inputs, recording);
     if (const auto* t = session.getTrack (id))
+    {
         plugins.setToggleState (! t->inserts.empty(), juce::dontSendNotification);
+        plugins.setVisible (! t->isVca);
+        const bool lane = t->shownLane.isNotEmpty();
+        automation.setToggleState (lane, juce::dontSendNotification);
+        write.setVisible (lane);
+        laneChooser.setVisible (lane);
+        laneChooser.setButtonText (lane ? lanes::nameOf (session, id, t->shownLane) : juce::String());
+        if (lane)
+        {
+            input.setVisible (false);
+            instrument.setVisible (false);
+        }
+        if (t->id == "master")
+            for (juce::Component* c : std::initializer_list<juce::Component*> { &arm, &monitor, &solo, &mute, &input, &meter })
+                c->setVisible (false);
+        resized();
+    }
 }
 
 void TrackRow::tick (double playhead)
@@ -216,7 +248,7 @@ void TrackRow::paint (juce::Graphics& g)
     g.fillRect (tab);
     g.setColour (colour.contrasting (0.95f));
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText (juce::String (number), tab, juce::Justification::centred);
+    g.drawText (id == "master" ? juce::String ("M") : juce::String (number), tab, juce::Justification::centred);
 
     const auto lane = laneBounds();
     g.setColour (number % 2 == 0 ? colours::laneAlt : colours::lane);
@@ -262,6 +294,9 @@ void TrackRow::paint (juce::Graphics& g)
             }
         }
 
+        if (shownLane().isNotEmpty())
+            paintAutomation (g);
+
         g.setColour (colours::text);
         g.fillRect ((float) headerWidth + view.toX (lastPlayhead) - 0.5f, 0.0f, 1.0f, (float) getHeight());
     }
@@ -283,9 +318,17 @@ void TrackRow::resized()
 
     r.removeFromTop (6);
     plugins.setBounds (r.removeFromLeft (30));
+    r.removeFromLeft (2);
+    automation.setBounds (r.removeFromLeft (24));
+    if (write.isVisible())
+    {
+        r.removeFromLeft (2);
+        write.setBounds (r.removeFromLeft (24));
+    }
     r.removeFromLeft (4);
     input.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
     instrument.setBounds (input.getBounds());
+    laneChooser.setBounds (input.getBounds());
     r.removeFromLeft (6);
     gain.setBounds (r);
 }
@@ -294,10 +337,13 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this || e.x < headerWidth)
     {
-        if (! handledByMenu (e) && e.x < 26)        // the coloured number tab
+        if (! handledByMenu (e) && e.x < 26 && id != "master")        // the coloured number tab
             showMenu();
         return;
     }
+
+    if (shownLane().isNotEmpty())
+        return automationMouseDown (e);
 
     editing = true;
     editor.mouseDown (number - 1, inLane (e), (float) getHeight(), e.mods, *this);
@@ -305,7 +351,9 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 
 void TrackRow::mouseDrag (const juce::MouseEvent& e)
 {
-    if (editing)
+    if (held >= 0)
+        automationMouseDrag (e);
+    else if (editing)
         editor.mouseDrag (inLane (e), (float) getHeight(), e.mods);
 }
 
@@ -313,17 +361,168 @@ void TrackRow::mouseUp (const juce::MouseEvent&)
 {
     if (std::exchange (editing, false))
         editor.mouseUp();
+    if (std::exchange (held, -1) >= 0)
+        session.editAutomation (id, shownLane(), [this] (AutomationData& a) { a.points = std::move (draft); a.on = true; }, "Draw Automation");
 }
 
 void TrackRow::mouseMove (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && e.x >= headerWidth && shownLane().isNotEmpty())
+        return setMouseCursor (pointAt (inLane (e)) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
     setMouseCursor (e.eventComponent == this && e.x >= headerWidth ? ArrangeEditor::cursorFor (editor.hitTest (number - 1, inLane (e), (float) getHeight()).zone)
                                                                    : juce::MouseCursor::NormalCursor);
 }
 
 void TrackRow::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.eventComponent == this && e.x >= headerWidth)
+    if (e.eventComponent == this && e.x >= headerWidth && shownLane().isEmpty())
         editor.doubleClick (number - 1, inLane (e), (float) getHeight());
+}
+
+//==============================================================================
+const juce::String& TrackRow::shownLane() const
+{
+    static const juce::String none;
+    const auto* t = session.getTrack (id);
+    return t != nullptr ? t->shownLane : none;
+}
+
+std::vector<AutomationPoint> TrackRow::shownPoints() const
+{
+    if (held >= 0)
+        return draft;
+    const auto* t = session.getTrack (id);
+    const auto* a = t != nullptr ? t->findAutomation (t->shownLane) : nullptr;
+    return a != nullptr ? a->points : std::vector<AutomationPoint>();
+}
+
+float TrackRow::heightOf (float value) const { return 6.0f + (1.0f - lanes::toHeight (shownLane(), value)) * ((float) getHeight() - 13.0f); }
+
+int TrackRow::pointAt (juce::Point<float> p) const
+{
+    const auto points = shownPoints();
+    int best = -1;
+    float nearest = 8.0f;
+    for (int i = 0; i < (int) points.size(); ++i)
+    {
+        const auto& q = points[(size_t) i];
+        if (const float d = p.getDistanceFrom ({ view.toX ((double) q.position / editor.rate()), heightOf (q.value) }); d < nearest)
+        {
+            nearest = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void TrackRow::paintAutomation (juce::Graphics& g)
+{
+    const auto lane = laneBounds();
+    const auto points = shownPoints();
+    const auto& target = shownLane();
+    const auto* t = session.getTrack (id);
+    const auto* data = t != nullptr ? t->findAutomation (target) : nullptr;
+    const bool active = held >= 0 || (data != nullptr && data->on && ! points.empty());
+    const float still = session.getStaticValue (id, target);
+    const double rate = editor.rate();
+
+    g.setColour (juce::Colours::black.withAlpha (0.45f));        // the clips step back
+    g.fillRect (lane);
+
+    juce::Path line;
+    for (int x = 0; x <= lane.getWidth(); x += 2)
+    {
+        const auto at = (juce::int64) (view.toSeconds ((float) x) * rate);
+        const float y = heightOf (target == "mute" ? mix::heldAt (points, at, still) : mix::valueAt (points, at, still)), px = (float) (headerWidth + x);
+        x == 0 ? line.startNewSubPath (px, y) : line.lineTo (px, y);
+    }
+    const auto ink = active ? colour.brighter (0.5f) : colours::dimText;
+    auto under = line;
+    under.lineTo ((float) lane.getRight(), (float) getHeight());
+    under.lineTo ((float) headerWidth, (float) getHeight());
+    under.closeSubPath();
+    g.setColour (ink.withAlpha (0.13f));
+    g.fillPath (under);
+    g.setColour (ink);
+    g.strokePath (line, juce::PathStrokeType (1.6f));
+
+    for (int i = 0; i < (int) points.size(); ++i)
+    {
+        const float x = (float) headerWidth + view.toX ((double) points[(size_t) i].position / rate);
+        if (x < (float) headerWidth - 5.0f || x > (float) getWidth() + 5.0f)
+            continue;
+        const auto dot = juce::Rectangle<float> (8.0f, 8.0f).withCentre ({ x, heightOf (points[(size_t) i].value) });
+        g.setColour (i == held ? colours::text : colours::lane);
+        g.fillEllipse (dot);
+        g.setColour (ink);
+        g.drawEllipse (dot, 1.6f);
+    }
+
+    if (held >= 0)
+    {
+        const auto& p = points[(size_t) held];
+        const float x = (float) headerWidth + view.toX ((double) p.position / rate), y = heightOf (p.value);
+        auto bubble = juce::Rectangle<float> (92.0f, 18.0f).withPosition (x + 10.0f, y < 28.0f ? y + 6.0f : y - 24.0f);
+        if (bubble.getRight() > (float) getWidth()) bubble.setX (x - 102.0f);
+        g.setColour (colours::outline);
+        g.fillRoundedRectangle (bubble, 3.0f);
+        g.setColour (colours::text);
+        g.setFont (juce::FontOptions (12.0f));
+        g.drawText (lanes::textFor (session, id, target, p.value), bubble, juce::Justification::centred);
+    }
+}
+
+void TrackRow::automationMouseDown (const juce::MouseEvent& e)
+{
+    if (session.isRecording())
+        return;
+    const auto p = inLane (e);
+    const auto target = shownLane();
+    const int hit = pointAt (p);
+
+    if (e.mods.isPopupMenu())
+    {
+        if (hit < 0)
+            return showLaneMenu();
+        return session.editAutomation (id, target, [hit] (AutomationData& a) { a.points.erase (a.points.begin() + hit); }, "Remove Point");
+    }
+
+    draft = shownPoints();
+    held = hit;
+    if (hit < 0)
+    {
+        const auto raw = (juce::int64) (juce::jmax (0.0, view.toSeconds (p.x)) * editor.rate());
+        AutomationPoint made { e.mods.isAltDown() ? raw : session.getGrid().snap (raw), 0.0f };
+        const auto place = std::upper_bound (draft.begin(), draft.end(), made.position, [] (juce::int64 x, auto& q) { return x < q.position; });
+        held = (int) (place - draft.begin());
+        draft.insert (place, made);
+    }
+    automationMouseDrag (e);
+}
+
+void TrackRow::automationMouseDrag (const juce::MouseEvent& e)
+{
+    const auto p = inLane (e);
+    auto& point = draft[(size_t) held];
+    if (e.mouseWasDraggedSinceMouseDown())
+    {
+        const auto raw = (juce::int64) (juce::jmax (0.0, view.toSeconds (p.x)) * editor.rate());
+        const auto low = held > 0 ? draft[(size_t) held - 1].position : 0;
+        const auto high = held + 1 < (int) draft.size() ? draft[(size_t) held + 1].position : std::numeric_limits<juce::int64>::max();
+        point.position = juce::jlimit (low, high, e.mods.isAltDown() ? raw : session.getGrid().snap (raw));
+    }
+    point.value = lanes::fromHeight (shownLane(), 1.0f - (p.y - 6.0f) / ((float) getHeight() - 13.0f));
+    repaint();
+}
+
+void TrackRow::showLaneMenu()
+{
+    const auto target = shownLane();
+    const auto* a = session.getTrack (id)->findAutomation (target);
+    const bool any = a != nullptr && ! a->points.empty();
+    juce::PopupMenu m;
+    m.addItem ("Use this automation", any, any && a->on, [&s = session, trackId = id, target] { s.editAutomation (trackId, target, [] (AutomationData& d) { d.on = ! d.on; }, "Switch Automation"); });
+    m.addItem ("Clear", any, false, [&s = session, trackId = id, target] { s.editAutomation (trackId, target, [] (AutomationData& d) { d.points.clear(); }, "Clear Automation"); });
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }
 } // namespace sf

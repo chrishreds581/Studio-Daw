@@ -4,9 +4,11 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no automation, buses, time-stretching or built-in effects yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching, amp simulator or mastering tools yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
+
+![The Mix tab, with buses, sends and a VCA](Documentation/Images/mixer.png)
 
 ![A VST3 effect open on a track](Documentation/Images/plugins.png)
 
@@ -14,13 +16,15 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 
 - Recording onto any number of armed tracks, mono or stereo, as 16-bit, 24-bit or 32-bit float WAV
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
-- A console with level, pan, mute, solo, input monitoring and metering per track, plus a master fader
+- A full mixer: buses, buses into buses, sends before or after the fader, VCA faders, polarity, and plugins on every channel including the master
+- Automation of level, pan, mute, sends and any plugin setting, drawn on the track or recorded from the faders
+- Built-in EQ, compressor, gate, delay, reverb and limiter
 - Clip editing: move, trim, split, duplicate, fades, crossfades, clip gain and reverse, with undo for everything
 - Tempo, time signature, snap, metronome, count-in and seamless looping
 - Import of WAV, AIFF, FLAC, MP3, Ogg and MIDI files, by dragging them in
 - Instrument tracks: your VST3 instruments, or the built-in synth, electric piano, drums and sampler
 - MIDI recording from any keyboard, and a note editor with velocity and quantize
-- VST3 effects on every track: up to eight each, with their own windows, live monitoring, automatic delay compensation, and settings saved in the session
+- VST3 effects on every track and bus: up to eight each, with their own windows, live monitoring, automatic delay compensation, and settings saved in the session
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
@@ -54,12 +58,22 @@ It builds and tests the app and opens `581.dmg`. Use `bash ~/581/build-on-mac.sh
 ## Make a recording
 
 1. Open **Audio Settings** and choose your interface.
-2. Click **+ Add Track**, choose its input, and press **R** on the track.
+2. Click **+ Audio**, choose its input, and press **R** on the track.
 3. Press record. Space stops, and Space again plays.
 
 To add an amp or effect, click **FX** on the track and choose a plugin. Your recording stays clean, so you can change the sound later.
 
 To hear yourself through 581, press **I** on the track. Use headphones.
+
+## Mix
+
+1. Click **+ Bus** and choose **Reverb bus**.
+2. Open the **Mix** tab. On each track, click **+ Send**, pick the reverb, and drag across the send to set how much.
+3. To group tracks, add a plain bus and choose it as each track's output. It's the button above the fader.
+
+To automate a fader, press **W** on the channel, press play and move it. Press **A** on a track to see the line: click to add a point, drag to move it, right-click to remove it. The button beside **A** chooses what the line controls, including any plugin setting.
+
+![Automation on a track](Documentation/Images/automation.png)
 
 ## Make a drum part
 

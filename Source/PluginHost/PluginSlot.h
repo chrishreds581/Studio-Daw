@@ -36,11 +36,16 @@ public:
     /** True once after the user (or the plugin) changed a setting. */
     bool takeEdited() noexcept { return edited.exchange (false); }
 
+    /** Automation; audio thread. */
+    void setParameter (int index, float value) noexcept;
+    /** The setting last moved by hand, or -1. */
+    int getLastTouched() const noexcept { return lastTouched.load(); }
+
     juce::AudioPluginInstance& getPlugin() noexcept { return *plugin; }
 
 private:
     explicit PluginSlot (std::unique_ptr<juce::AudioPluginInstance>);
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { edited.store (true); }
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float) override { edited.store (true); lastTouched.store (index); }
     void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override { edited.store (true); }
     int clampLatency (int) const noexcept;
 
@@ -51,7 +56,7 @@ private:
     size_t dryWrite = 0;
     float wet = 1.0f, wetStep = 0.01f;
     double preparedRate = 0.0;
-    std::atomic<int> latency { 0 };
+    std::atomic<int> latency { 0 }, lastTouched { -1 };
     std::atomic<bool> edited { false };
 
     JUCE_DECLARE_NON_COPYABLE (PluginSlot)

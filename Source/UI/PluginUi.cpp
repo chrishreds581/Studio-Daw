@@ -324,15 +324,17 @@ void PluginUi::update()
 {
     const auto stillUsed = [this] (const std::shared_ptr<PluginSlot>& slot)
     {
-        for (auto& t : session.getData().tracks)
+        const auto on = [&] (const TrackData& t)
         {
             if (session.getInstrument (t.id) == slot)
                 return true;
             for (int i = 0; i < (int) t.inserts.size(); ++i)
                 if (session.getSlot (t.id, i) == slot)
                     return true;
-        }
-        return false;
+            return false;
+        };
+        const auto& d = session.getData();
+        return on (d.master) || std::any_of (d.tracks.begin(), d.tracks.end(), on);
     };
 
     windows.erase (std::remove_if (windows.begin(), windows.end(), [&] (auto& w) { return w->closed || ! stillUsed (w->slot); }), windows.end());
@@ -446,7 +448,9 @@ void InsertRack::paint (juce::Graphics& g)
 
     if (isCompact())
     {
-        if (count == 0)
+        if (getWidth() < 60)
+            drawRow (getLocalBounds(), count == 0 ? juce::String ("FX") : "FX " + juce::String (count), count == 0 ? colours::dimText : colours::text, -1);
+        else if (count == 0)
             drawRow (getLocalBounds(), "+ Plugin", colours::dimText, -1);
         else
             drawRow (getLocalBounds(), t->inserts[0].name + (count > 1 ? " +" + juce::String (count - 1) : ""), colours::text, t->inserts[0].bypassed ? 0 : 1);

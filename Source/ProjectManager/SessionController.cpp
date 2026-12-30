@@ -151,7 +151,16 @@ TrackData* SessionController::findTrack (const juce::String& id)
     for (auto& t : data.tracks)
         if (t.id == id)
             return &t;
-    return nullptr;
+    return id == data.master.id ? &data.master : nullptr;
+}
+
+std::vector<TrackData*> SessionController::channels()
+{
+    std::vector<TrackData*> all;
+    for (auto& t : data.tracks)
+        all.push_back (&t);
+    all.push_back (&data.master);
+    return all;
 }
 
 const TrackData* SessionController::getTrack (const juce::String& id) const
@@ -232,7 +241,7 @@ std::shared_ptr<PluginSlot> SessionController::getInstrument (const juce::String
 
 void SessionController::removeTrack (const juce::String& id)
 {
-    if (isRecording() || findTrack (id) == nullptr)
+    if (isRecording() || findTrack (id) == nullptr || id == data.master.id)
         return;
 
     capturePluginStates();                 // so undo brings the plugins back as they were
@@ -252,7 +261,9 @@ void SessionController::removeTrack (const juce::String& id)
 
     data.tracks.erase (std::remove_if (data.tracks.begin(), data.tracks.end(), [&] (auto& t) { return t.id == id; }),
                        data.tracks.end());
+    mix::tidy (data);                      // whatever went to a removed bus goes to the master
     rebuildEngine();
+    relocateIfPlaying();
     changed();
 }
 
@@ -263,7 +274,7 @@ void SessionController::editTrack (const juce::String& id, const std::function<v
         if (undoName.isNotEmpty())
             pushUndo (undoName, undoName + id);
         change (*t);
-        applyParameters (*t);
+        applyLevels();
         changed();
     }
 }
@@ -292,6 +303,7 @@ bool SessionController::edit (const juce::String& name, const std::function<void
     pushUndo (name, mergeKey);
     change (data);
     data.assignIds();
+    mix::tidy (data);
     rebuildEngine();
     relocateIfPlaying();
     changed();
@@ -324,13 +336,13 @@ void SessionController::restore (SessionData target)
 {
     // Plugins that are still here keep running with their current settings; others are loaded again.
     std::map<juce::String, std::pair<std::shared_ptr<PluginSlot>, juce::String>> alive;
-    for (auto& t : data.tracks)
+    for (auto* t : channels())
     {
-        for (size_t i = 0; i < t.inserts.size(); ++i)
-            if (auto slot = getSlot (t.id, (int) i))
-                alive[t.inserts[i].id] = { std::move (slot), t.inserts[i].state };
-        if (auto slot = getInstrument (t.id))
-            alive[t.instrument.id] = { std::move (slot), t.instrument.state };
+        for (size_t i = 0; i < t->inserts.size(); ++i)
+            if (auto slot = getSlot (t->id, (int) i))
+                alive[t->inserts[i].id] = { std::move (slot), t->inserts[i].state };
+        if (auto slot = getInstrument (t->id))
+            alive[t->instrument.id] = { std::move (slot), t->instrument.state };
     }
 
     const auto rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
@@ -362,12 +374,18 @@ void SessionController::restore (SessionData target)
             t.monitor = now->monitor;
             t.mute = now->mute;
             t.solo = now->solo;
+            t.writeAutomation = now->writeAutomation;
+            t.shownLane = now->shownLane;
         }
         for (auto& i : t.inserts)
             nextPlugins[t.id].push_back (bring (i));
         if (t.isInstrument)
             nextInstruments[t.id] = bring (t.instrument);
     }
+    target.master.writeAutomation = data.master.writeAutomation;
+    target.master.shownLane = data.master.shownLane;
+    for (auto& i : target.master.inserts)
+        nextPlugins[target.master.id].push_back (bring (i));
 
     for (auto& [id, left] : alive)
         retire (std::move (left.first));
@@ -399,8 +417,7 @@ TimeGrid SessionController::getGrid() const
 void SessionController::setPreviewTrack (const juce::String& id)
 {
     previewTrack = id;
-    for (auto& t : data.tracks)
-        applyParameters (t);
+    applyLevels();
 }
 
 void SessionController::setMetronome (bool on)
@@ -437,7 +454,7 @@ void SessionController::addImportedAudio (const std::vector<ImportedAudio>& file
         {
             TrackData* track = nullptr;
             for (auto& t : d.tracks)
-                if (t.id == trackId && ! t.isInstrument)
+                if (t.id == trackId && ! t.isInstrument && ! t.isBus && ! t.isVca)
                     track = &t;
 
             const auto name = juce::File::createFileWithoutCheckingPath (f.file).getFileNameWithoutExtension();
@@ -545,10 +562,7 @@ juce::Result SessionController::exportMidiFile (const ClipData& c, Tempo tempo, 
 
 void SessionController::setMasterDb (float db)
 {
-    pushUndo ("Master Level", "master");
-    data.masterDb = db;
-    engine.masterGain.store (juce::Decibels::decibelsToGain (db, -80.0f));
-    changed();
+    setControl (data.master.id, "gain", db);
 }
 
 void SessionController::setRecordOffset (int samples)
@@ -568,21 +582,6 @@ void SessionController::changed()
 {
     dirty = true;
     sendChangeMessage();
-}
-
-void SessionController::applyParameters (const TrackData& t)
-{
-    if (auto* r = getRuntime (t.id))
-    {
-        r->gain.store (juce::Decibels::decibelsToGain (t.gainDb, -80.0f));
-        r->pan.store (t.pan);
-        r->mute.store (t.mute);
-        r->solo.store (t.solo);
-        r->monitor.store (t.monitor && ! t.isInstrument);
-        r->playsKeys.store (t.isInstrument && (t.arm || t.monitor || t.id == previewTrack));
-        r->stereo.store (t.stereo);
-        r->inputChannel.store (t.inputChannel);
-    }
 }
 
 std::shared_ptr<juce::AudioFormatReader> SessionController::openReader (const juce::String& name)
@@ -625,31 +624,22 @@ void SessionController::rebuildEngine()
     }
 
     missingFiles.clear();
-    std::map<juce::String, std::shared_ptr<TrackRuntime>> next;
-    std::vector<AudioEngine::PlanEntry> entries;
-
-    for (auto& t : data.tracks)
+    LiveMix::Runtimes next;
+    for (auto* t : channels())
     {
-        auto it = runtimes.find (t.id);
-        auto runtime = it != runtimes.end() ? it->second : std::make_shared<TrackRuntime> (runtimeRate);
-        next[t.id] = runtime;
-
-        std::shared_ptr<InsertChain> chain;
-        if (const auto p = plugins.find (t.id); p != plugins.end())
-        {
-            chain = std::make_shared<InsertChain>();
-            for (auto& slot : p->second)
-                if (slot != nullptr)
-                    chain->slots.push_back (slot);
-        }
-        entries.push_back ({ runtime, getTake (t.id), chain, getInstrument (t.id), t.isInstrument ? MidiSequence::build (t, data.tempo, runtimeRate) : nullptr });
+        const auto it = runtimes.find (t->id);
+        next[t->id] = it != runtimes.end() ? it->second : std::make_shared<TrackRuntime> (runtimeRate);
     }
-
     runtimes.swap (next);
 
+    auto plan = mixer.build (data, runtimeRate, runtimes, { [this] (auto& t, int i) { return getSlot (t.id, i); },
+                                                            [this] (auto& t) { return getInstrument (t.id); },
+                                                            [this] (auto& t) { return getTake (t.id); } });
+    applyLevels();
+    runtimes[data.master.id]->stereo.store (true);
+
     for (auto& t : data.tracks)
     {
-        applyParameters (t);
         for (auto& c : t.clips)                    // sessions from the first version don't record this
             if (! c.isMidi() && c.fileLength <= 0)
                 if (const auto r = openReader (c.file))
@@ -663,7 +653,7 @@ void SessionController::rebuildEngine()
 
     engine.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
     engine.setRecordOffset (data.recordOffset);
-    engine.setTracks (std::move (entries), midiTake);
+    engine.setTracks (std::move (plan.entries), std::move (plan.master), midiTake);
 }
 
 //==============================================================================
@@ -696,8 +686,8 @@ void SessionController::loadPlugins()
     pluginProblems.clear();
     const auto rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
 
-    for (auto& t : data.tracks)
-        for (auto& i : t.inserts)
+    for (auto* t : channels())
+        for (auto& i : t->inserts)
         {
             juce::String error;
             auto slot = instantiate (i, rate, error);
@@ -705,7 +695,7 @@ void SessionController::loadPlugins()
                 slot->getPlugin().setPlayHead (&engine.getPlayHead());
             else
                 pluginProblems.add (error);
-            plugins[t.id].push_back (std::move (slot));
+            plugins[t->id].push_back (std::move (slot));
         }
 
     for (auto& t : data.tracks)
@@ -733,13 +723,13 @@ void SessionController::captureState (InsertData& i, const std::shared_ptr<Plugi
 
 void SessionController::capturePluginStates()
 {
-    for (auto& t : data.tracks)
+    for (auto* t : channels())
     {
-        const auto it = plugins.find (t.id);
-        for (size_t i = 0; it != plugins.end() && i < t.inserts.size(); ++i)
-            captureState (t.inserts[i], it->second[i]);
-        if (t.isInstrument)
-            captureState (t.instrument, getInstrument (t.id));
+        const auto it = plugins.find (t->id);
+        for (size_t i = 0; it != plugins.end() && i < t->inserts.size(); ++i)
+            captureState (t->inserts[i], it->second[i]);
+        if (t->isInstrument)
+            captureState (t->instrument, getInstrument (t->id));
     }
 }
 
@@ -778,6 +768,8 @@ juce::Result SessionController::addPlugin (const juce::String& id, const juce::P
     auto* t = findTrack (id);
     if (t == nullptr || isRecording())
         return juce::Result::fail ("Stop recording first.");
+    if (t->isVca)
+        return juce::Result::fail ("A VCA has no sound of its own, so it can't have plugins.");
     if ((int) t->inserts.size() >= maxInserts)
         return juce::Result::fail ("This track already has " + juce::String (maxInserts) + " plugins.");
 
@@ -807,6 +799,7 @@ void SessionController::removePlugin (const juce::String& id, int index)
     retire (std::move (slots[(size_t) index]));
     slots.erase (slots.begin() + index);
     t->inserts.erase (t->inserts.begin() + index);
+    mix::tidy (data);
     insertsChanged();
 }
 
@@ -877,7 +870,7 @@ juce::Result SessionController::record (juce::int64 position)
     if (auto r = checkSampleRate(); r.failed())
         return r;
 
-    if (std::none_of (data.tracks.begin(), data.tracks.end(), [] (auto& t) { return t.arm; }))
+    if (std::none_of (data.tracks.begin(), data.tracks.end(), [] (auto& t) { return t.records(); }))
         return juce::Result::fail ("Arm at least one track (press its R button) before recording.");
 
     if (! data.hasAudio())
@@ -904,7 +897,7 @@ juce::Result SessionController::record (juce::int64 position)
     for (auto& t : data.tracks)
     {
         recordsMidi = recordsMidi || (t.arm && t.isInstrument);
-        if (! t.arm || t.isInstrument)
+        if (! t.records() || t.isInstrument)
             continue;
 
         auto base = juce::File::createLegalFileName (t.name).trim();
@@ -963,6 +956,10 @@ bool SessionController::poll()
     // Once ours is the last reference, nobody else can pick it up again.
     retiredPlugins.erase (std::remove_if (retiredPlugins.begin(), retiredPlugins.end(), [] (auto& p) { return p.use_count() == 1; }),
                           retiredPlugins.end());
+
+    for (auto& t : touches)
+        if (isWriting (t) && engine.getState() == AudioEngine::State::playing)
+            recordMove (t);
 
     bool edited = false, latencyChanged = false;
     for (auto& [id, slots] : plugins)
@@ -1077,47 +1074,343 @@ bool SessionController::poll()
 
 SessionController::ExportJob SessionController::makeExportJob (const juce::File& dest, int bitDepth)
 {
-    const bool anySolo = std::any_of (data.tracks.begin(), data.tracks.end(), [] (auto& t) { return t.solo; });
-    auto tracks = std::make_shared<std::vector<OfflineTrack>>();
+    /** An engine of its own with its own copy of every plugin, so playback can carry on undisturbed. */
+    struct Studio
+    {
+        AudioEngine engine;
+        std::map<juce::String, std::shared_ptr<PluginSlot>> slots;     // by insert id
+        juce::int64 length = 0;
+    };
+    auto studio = std::make_shared<Studio>();
+    const auto rate = data.sampleRate;
 
     capturePluginStates();
     juce::String problem;
-
-    for (auto& t : data.tracks)
+    double tail = 0.0;
+    const auto copy = [&] (const InsertData& i)
     {
-        if (t.mute || (anySolo && ! t.solo))
-            continue;
-
-        // The export gets its own copy of every plugin, so playback can carry on undisturbed.
-        InsertChain chain;
-        for (size_t i = 0; i < t.inserts.size(); ++i)
-            if (getSlot (t.id, (int) i) != nullptr)
-            {
-                juce::String error;
-                if (auto slot = instantiate (t.inserts[i], data.sampleRate, error))
-                    chain.slots.push_back (std::move (slot));
-                else
-                    problem = error;
-            }
-
-        tracks->push_back ({ openClips (t, false), juce::Decibels::decibelsToGain (t.gainDb, -80.0f), t.pan, t.stereo, std::move (chain), nullptr, nullptr });
-        if (t.isInstrument && getInstrument (t.id) != nullptr)
+        juce::String error;
+        auto slot = instantiate (i, rate, error);
+        if (slot == nullptr)
         {
-            juce::String error;
-            tracks->back().instrument = instantiate (t.instrument, data.sampleRate, error);
-            tracks->back().midi = MidiSequence::build (t, data.tempo, data.sampleRate);
-            if (tracks->back().instrument == nullptr)
-                problem = error;
+            problem = error;
+            return;
+        }
+        auto& p = slot->getPlugin();
+        p.setNonRealtime (true);
+        p.setPlayHead (&studio->engine.getPlayHead());
+        if (const auto seconds = p.getTailLengthSeconds(); seconds > 0.0 && ! i.bypassed)
+            tail = juce::jmax (tail, juce::jmin (10.0, seconds));
+        studio->slots[i.id] = std::move (slot);
+    };
+
+    LiveMix::Runtimes own;
+    for (auto* t : channels())
+    {
+        own[t->id] = std::make_shared<TrackRuntime> (rate);
+        own[t->id]->playback.setClips (openClips (*t, false));
+        for (size_t i = 0; i < t->inserts.size(); ++i)
+            if (getSlot (t->id, (int) i) != nullptr)
+                copy (t->inserts[i]);
+        if (t->isInstrument && getInstrument (t->id) != nullptr)
+        {
+            copy (t->instrument);
+            tail = juce::jmax (tail, 2.0);          // room for the last notes to ring out
         }
     }
 
     if (problem.isNotEmpty())
         return [problem] (const std::function<bool (double)>&) { return juce::Result::fail ("The export needs a second copy of each plugin. " + problem); };
 
-    return [tracks, dest, bitDepth, length = data.getLength(), rate = data.sampleRate, tempo = data.tempo,
-            master = juce::Decibels::decibelsToGain (data.masterDb, -80.0f)] (const std::function<bool (double)>& progress)
+    const auto find = [&] (const InsertData& i) -> std::shared_ptr<PluginSlot>
     {
-        return renderMixToWav (*tracks, tempo, master, length, rate, bitDepth, dest, progress);
+        const auto it = studio->slots.find (i.id);
+        return it != studio->slots.end() ? it->second : nullptr;
     };
+
+    LiveMix mix;
+    auto plan = mix.build (data, rate, own, { [&] (auto& t, int i) { return find (t.inserts[(size_t) i]); }, [&] (auto& t) { return find (t.instrument); }, nullptr });
+    mix.applyLevels (data, own, {});
+    for (auto& [id, r] : own)
+    {
+        r->monitor.store (false);
+        r->playsKeys.store (false);
+    }
+    own[data.master.id]->stereo.store (true);
+
+    auto& e = studio->engine;
+    e.setTempo (data.tempo);
+    e.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
+    e.setTracks (std::move (plan.entries), std::move (plan.master), nullptr);
+    e.prepareOffline (rate);
+    const auto length = data.getLength();
+    studio->length = length > 0 ? length + (juce::int64) (tail * rate) : 0;
+
+    return [studio, dest, bitDepth] (const std::function<bool (double)>& progress)
+    {
+        return renderToWav (studio->engine, studio->length, bitDepth, dest, progress);
+    };
+}
+
+//==============================================================================
+static juce::String nextName (const SessionData& d, const juce::String& kind, bool TrackData::* member)
+{
+    return kind + " " + juce::String (1 + std::count_if (d.tracks.begin(), d.tracks.end(), [&] (auto& t) { return t.*member; }));
+}
+
+juce::String SessionController::addBus (const juce::String& name)
+{
+    TrackData t;
+    t.id = juce::Uuid().toString();
+    t.isBus = t.stereo = true;
+    t.name = name.isNotEmpty() ? name : nextName (data, "Bus", &TrackData::isBus);
+    return edit ("Add Bus", [&] (SessionData& d) { d.tracks.push_back (t); }) ? t.id : juce::String();
+}
+
+juce::String SessionController::addVca (const juce::String& name)
+{
+    TrackData t;
+    t.id = juce::Uuid().toString();
+    t.isVca = true;
+    t.name = name.isNotEmpty() ? name : nextName (data, "VCA", &TrackData::isVca);
+    return edit ("Add VCA", [&] (SessionData& d) { d.tracks.push_back (t); }) ? t.id : juce::String();
+}
+
+juce::Result SessionController::setOutput (const juce::String& id, const juce::String& bus)
+{
+    if (isRecording())
+        return juce::Result::fail ("Stop recording first.");
+    if (bus.isNotEmpty() && ! mix::canRoute (data, id, bus))
+        return juce::Result::fail ("That would send the bus back into itself.");
+    edit ("Change Output", [&] (SessionData& d) { if (const int i = mix::indexOf (d, id); i >= 0) d.tracks[(size_t) i].output = bus; });
+    return juce::Result::ok();
+}
+
+juce::Result SessionController::addSend (const juce::String& id, const juce::String& bus)
+{
+    if (isRecording())
+        return juce::Result::fail ("Stop recording first.");
+    if (! mix::canRoute (data, id, bus))
+        return juce::Result::fail ("That would send the bus back into itself.");
+    edit ("Add Send", [&] (SessionData& d) { d.tracks[(size_t) mix::indexOf (d, id)].sends.push_back ({ bus }); });     // tidy drops a duplicate
+    return juce::Result::ok();
+}
+
+void SessionController::removeSend (const juce::String& id, const juce::String& bus)
+{
+    edit ("Remove Send", [&] (SessionData& d)
+    {
+        if (const int i = mix::indexOf (d, id); i >= 0)
+        {
+            auto& s = d.tracks[(size_t) i].sends;
+            s.erase (std::remove_if (s.begin(), s.end(), [&] (auto& x) { return x.target == bus; }), s.end());
+        }
+    });
+}
+
+//==============================================================================
+float SessionController::getStaticValue (const juce::String& id, const juce::String& target) const
+{
+    const auto* t = getTrack (id);
+    if (t == nullptr)                     return 0.0f;
+    if (target == "gain")                 return t == &data.master ? data.masterDb : t->gainDb;
+    if (target == "pan")                  return t->pan;
+    if (target == "mute")                 return t->mute ? 1.0f : 0.0f;
+    if (target.startsWith ("send:"))
+        for (auto& s : t->sends)
+            if (target == "send:" + s.target)
+                return s.levelDb;
+    if (target.startsWith ("param:"))
+        for (int i = 0; i < (int) t->inserts.size(); ++i)
+            if (const auto prefix = "param:" + t->inserts[(size_t) i].id + ":"; target.startsWith (prefix))
+                if (const auto slot = getSlot (id, i))
+                    if (auto* p = slot->getPlugin().getParameters()[target.substring (prefix.length()).getIntValue()])
+                        return p->getValue();
+    return 0.0f;
+}
+
+bool SessionController::isAutomated (const juce::String& id, const juce::String& target) const
+{
+    const auto* t = getTrack (id);
+    const auto* a = t != nullptr ? t->findAutomation (target) : nullptr;
+    return a != nullptr && a->on && ! a->points.empty();
+}
+
+float SessionController::getLiveValue (const juce::String& id, const juce::String& target) const
+{
+    if (! isAutomated (id, target) || const_cast<SessionController*> (this)->findTouch (id, target) != nullptr)
+        return getStaticValue (id, target);
+    const auto& points = getTrack (id)->findAutomation (target)->points;
+    return target == "mute" ? juce::jmax (getStaticValue (id, target), mix::heldAt (points, engine.getPosition(), 0.0f))
+                            : mix::valueAt (points, engine.getPosition(), 0.0f);
+}
+
+SessionController::Touch* SessionController::findTouch (const juce::String& id, const juce::String& target)
+{
+    for (auto& t : touches)
+        if (t.id == id && t.target == target)
+            return &t;
+    return nullptr;
+}
+
+bool SessionController::isWriting (const Touch& touch) const
+{
+    const auto* t = getTrack (touch.id);
+    return t != nullptr && t->writeAutomation && ! isRecording();
+}
+
+void SessionController::holdOverAutomation (const Touch& touch, bool held)
+{
+    const auto* t = getTrack (touch.id);
+    if (t == nullptr)
+        return;
+    if (touch.target.startsWith ("send:"))
+        mixer.touchSend (touch.id, touch.target.substring (5), held);
+    else if (t->isVca)
+    {
+        for (auto& member : data.tracks)
+            if (member.vca == touch.id)
+                if (auto* r = getRuntime (member.id))
+                    r->touchVca.store (held);
+    }
+    else if (auto* r = getRuntime (touch.id); r != nullptr && touch.target != "mute")
+        (touch.target == "pan" ? r->touchPan : r->touchGain).store (held);
+}
+
+void SessionController::assignControl (const juce::String& id, const juce::String& target, float v)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr)
+        return;
+    if (target == "gain")       (t == &data.master ? data.masterDb : t->gainDb) = v;
+    else if (target == "pan")   t->pan = v;
+    else if (target == "mute")  t->mute = v >= 0.5f;
+    else
+        for (auto& s : t->sends)
+            if (target == "send:" + s.target)
+                s.levelDb = v;
+    engine.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
+    applyLevels();
+}
+
+void SessionController::beginTouch (const juce::String& id, const juce::String& target)
+{
+    if (getTrack (id) == nullptr || findTouch (id, target) != nullptr)
+        return;
+
+    Touch touch { id, target, getStaticValue (id, target), {} };
+    const float now = getLiveValue (id, target);
+    touches.push_back (touch);
+    if (isAutomated (id, target))
+        assignControl (id, target, now);           // pick it up from where the curve had it
+    holdOverAutomation (touch, true);
+}
+
+void SessionController::setControl (const juce::String& id, const juce::String& target, float value)
+{
+    auto* touch = findTouch (id, target);
+    if (touch != nullptr && isWriting (*touch))
+    {
+        assignControl (id, target, value);
+        if (engine.getState() == AudioEngine::State::playing)
+            recordMove (*touch);
+        else
+            touch->moves = { { engine.getPosition(), value } };
+        sendChangeMessage();
+        return;
+    }
+
+    if (touch == nullptr || ! isAutomated (id, target))        // a passing override isn't an edit
+        pushUndo (target == "pan" ? "Pan" : target == "gain" ? "Level" : "Send Level", target + id);
+    assignControl (id, target, value);
+    changed();
+}
+
+void SessionController::recordMove (Touch& touch)
+{
+    const auto at = engine.getPosition();
+    if (! touch.moves.empty() && at < touch.moves.back().position)
+        writeMoves (touch);                        // the loop came round
+    if (! touch.moves.empty() && touch.moves.back().position == at)
+        touch.moves.pop_back();
+    touch.moves.push_back ({ at, getStaticValue (touch.id, touch.target) });
+}
+
+void SessionController::writeMoves (Touch& touch)
+{
+    auto* t = findTrack (touch.id);
+    if (t == nullptr || touch.moves.empty())
+        return;
+
+    const float value = getStaticValue (touch.id, touch.target);
+    assignControl (touch.id, touch.target, touch.before);      // the curve changes; the control's own value doesn't
+    pushUndo ("Write Automation", {});
+
+    auto lane = std::find_if (t->automation.begin(), t->automation.end(), [&] (auto& a) { return a.target == touch.target; });
+    if (lane == t->automation.end())
+    {
+        t->automation.push_back ({ touch.target, true, {} });
+        lane = t->automation.end() - 1;
+    }
+    lane->on = true;
+
+    if (touch.moves.size() == 1 || touch.target == "mute")
+    {
+        auto& p = lane->points;
+        const auto point = touch.moves.front();
+        if (p.empty() && point.position > 0)
+            p.push_back ({ 0, touch.before });
+        p.erase (std::remove_if (p.begin(), p.end(), [&] (auto& q) { return q.position == point.position; }), p.end());
+        p.push_back (point);
+        std::stable_sort (p.begin(), p.end(), [] (auto& a, auto& b) { return a.position < b.position; });
+    }
+    else
+    {
+        mix::thin (touch.moves, touch.target == "pan" ? 0.01f : 0.1f);
+        mix::writeRange (lane->points, touch.moves, touch.before, (juce::int64) (getGrid().rate * 0.1));
+    }
+
+    touch.moves.clear();
+    assignControl (touch.id, touch.target, value);
+    rebuildEngine();
+    holdOverAutomation (touch, true);
+}
+
+void SessionController::endTouch (const juce::String& id, const juce::String& target)
+{
+    auto* touch = findTouch (id, target);
+    if (touch == nullptr)
+        return;
+
+    if (isWriting (*touch) && ! touch->moves.empty())
+    {
+        if (engine.getState() == AudioEngine::State::playing)
+            recordMove (*touch);
+        writeMoves (*touch);
+    }
+    if (isAutomated (id, target))
+        assignControl (id, target, touch->before);
+    holdOverAutomation (*touch, false);
+    touches.erase (touches.begin() + (touch - touches.data()));
+    changed();
+}
+
+void SessionController::editAutomation (const juce::String& id, const juce::String& target, const std::function<void (AutomationData&)>& change,
+                                        const juce::String& name, const juce::String& mergeKey)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || isRecording())
+        return;
+    pushUndo (name, mergeKey);
+    auto lane = std::find_if (t->automation.begin(), t->automation.end(), [&] (auto& a) { return a.target == target; });
+    if (lane == t->automation.end())
+    {
+        t->automation.push_back ({ target, true, {} });
+        lane = t->automation.end() - 1;
+    }
+    change (*lane);
+    std::stable_sort (lane->points.begin(), lane->points.end(), [] (auto& a, auto& b) { return a.position < b.position; });
+    rebuildEngine();                               // clips are unchanged, so playback carries straight on
+    changed();
 }
 } // namespace sf

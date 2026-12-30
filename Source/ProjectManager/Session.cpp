@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "../Mixer/MixGraph.h"
 
 namespace sf
 {
@@ -32,6 +33,67 @@ static InsertData insertFromVar (const var& v)
     return { v["name"].toString(), v["plugin"].toString(), v["state"].toString(), (bool) v["bypassed"], v["id"].toString() };
 }
 
+static void writeMixer (const TrackData& t, juce::DynamicObject& o)
+{
+    if (t.isBus)                    o.setProperty ("isBus", true);
+    if (t.isVca)                    o.setProperty ("isVca", true);
+    if (t.output.isNotEmpty())      o.setProperty ("output", t.output);
+    if (t.vca.isNotEmpty())         o.setProperty ("vca", t.vca);
+    if (t.invert)                   o.setProperty ("invert", true);
+    if (t.shownLane.isNotEmpty())   o.setProperty ("shownLane", t.shownLane);
+    if (t.writeAutomation)          o.setProperty ("writeAutomation", true);
+
+    juce::Array<var> sends, lanes;
+    for (auto& s : t.sends)
+    {
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("target", s.target);
+        p->setProperty ("levelDb", s.levelDb);
+        p->setProperty ("on", s.on);
+        p->setProperty ("preFader", s.preFader);
+        sends.add (var (p));
+    }
+    for (auto& a : t.automation)
+    {
+        juce::Array<var> points;
+        for (auto& q : a.points)
+            points.add (juce::Array<var> { q.position, q.value });
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("target", a.target);
+        p->setProperty ("on", a.on);
+        p->setProperty ("points", points);
+        lanes.add (var (p));
+    }
+    if (! sends.isEmpty()) o.setProperty ("sends", sends);
+    if (! lanes.isEmpty()) o.setProperty ("automation", lanes);
+}
+
+static void readMixer (const var& v, TrackData& t)
+{
+    t.isBus = (bool) v["isBus"];
+    t.isVca = (bool) v["isVca"];
+    t.output = v["output"].toString();
+    t.vca = v["vca"].toString();
+    t.invert = (bool) v["invert"];
+    t.shownLane = v["shownLane"].toString();
+    t.writeAutomation = (bool) v["writeAutomation"];
+    if (auto* sends = v["sends"].getArray())
+        for (auto& s : *sends)
+            t.sends.push_back ({ s["target"].toString(), (float) (double) s["levelDb"], (bool) s["on"], (bool) s["preFader"] });
+    if (auto* lanes = v["automation"].getArray())
+        for (auto& a : *lanes)
+        {
+            AutomationData lane;
+            lane.target = a["target"].toString();
+            lane.on = (bool) a["on"];
+            if (auto* points = a["points"].getArray())
+                for (auto& q : *points)
+                    lane.points.push_back ({ (juce::int64) q[0], (float) (double) q[1] });
+            std::stable_sort (lane.points.begin(), lane.points.end(), [] (auto& x, auto& y) { return x.position < y.position; });
+            t.automation.push_back (std::move (lane));
+        }
+}
+
 void SessionData::assignIds()
 {
     const auto give = [] (juce::String& id) { if (id.isEmpty()) id = juce::Uuid().toString(); };
@@ -42,6 +104,8 @@ void SessionData::assignIds()
         for (auto& i : t.inserts) give (i.id);
         if (t.isInstrument)       give (t.instrument.id);
     }
+    for (auto& i : master.inserts)
+        give (i.id);
 }
 
 juce::int64 SessionData::getLength() const
@@ -111,6 +175,7 @@ var SessionData::toVar() const
             o->setProperty ("colour", juce::String::toHexString ((juce::int64) t.colour));
         if (t.isInstrument)
             o->setProperty ("instrument", insertToVar (t.instrument));
+        writeMixer (t, *o);
         o->setProperty ("inserts", insertList);
         o->setProperty ("clips", clipList);
         trackList.add (var (o));
@@ -132,6 +197,15 @@ var SessionData::toVar() const
     o->setProperty ("loopStart", loop.start);
     o->setProperty ("loopEnd", loop.end);
     o->setProperty ("snap", snap);
+    {
+        auto* m = new juce::DynamicObject();
+        juce::Array<var> inserts;
+        for (auto& i : master.inserts)
+            inserts.add (insertToVar (i));
+        m->setProperty ("inserts", inserts);
+        writeMixer (master, *m);
+        o->setProperty ("master", var (m));
+    }
     o->setProperty ("tracks", trackList);
     return var (o);
 }
@@ -209,6 +283,7 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
             for (auto& iv : *list)
                 t.inserts.push_back (insertFromVar (iv));
 
+        readMixer (tv, t);
         t.isInstrument = tv["instrument"].isObject();
         if (t.isInstrument)
             t.instrument = insertFromVar (tv["instrument"]);
@@ -216,7 +291,14 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
         s.tracks.push_back (std::move (t));
     }
 
+    if (auto* list = v["master"]["inserts"].getArray())
+        for (auto& iv : *list)
+            s.master.inserts.push_back (insertFromVar (iv));
+    readMixer (v["master"], s.master);
+    s.master.isBus = s.master.isVca = false;
+
     s.assignIds();
+    mix::tidy (s);
     result = std::move (s);
     return juce::Result::ok();
 }

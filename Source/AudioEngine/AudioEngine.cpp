@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "../Mixer/MixGraph.h"
 
 namespace sf
 {
@@ -75,6 +76,9 @@ private:
                 if (e.take != nullptr)
                     busy |= e.take->drain();
 
+                if (e.isBus)
+                    continue;                    // buses have no clips to stream
+
                 auto& s = e.track->playback;
 
                 if (s.getDiskGeneration() != wanted)
@@ -127,14 +131,15 @@ AudioEngine::~AudioEngine()
     delete plan;
 }
 
-void AudioEngine::setTracks (std::vector<PlanEntry> entries, std::shared_ptr<MidiTake> midiTake)
+void AudioEngine::setTracks (std::vector<PlanEntry> entries, PlanEntry master, std::shared_ptr<MidiTake> midiTake)
 {
     leadIn = 0;
     for (auto& e : entries)
-        leadIn = juce::jmax (leadIn, e.getLatency());
+        leadIn = juce::jmax (leadIn, e.getReadAhead());
 
     auto next = std::make_unique<RenderPlan>();
     next->entries = entries;
+    next->master = std::move (master);
     next->midiTake = std::move (midiTake);
     disk->setEntries (std::move (entries));
     delete pendingPlan.exchange (next.release(), std::memory_order_acq_rel);
@@ -192,7 +197,7 @@ bool AudioEngine::isDiskAhead (int frames)
 
     for (auto& e : disk->getEntries())
     {
-        if (rolling && e.track->playback.framesQueued() < frames + 2 * AudioChunk::capacity)
+        if (rolling && ! e.isBus && e.track->playback.framesQueued() < frames + 2 * AudioChunk::capacity)
             return false;
         if (e.take != nullptr && ! e.take->stallForTesting.load() && e.take->isBacklogged())
             return false;
@@ -203,12 +208,19 @@ bool AudioEngine::isDiskAhead (int frames)
 //==============================================================================
 void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    const auto rate = device->getCurrentSampleRate();
-    sampleRate.store (rate);
-    outputLatency.store (device->getOutputLatencyInSamples());
-    deviceLatency.store (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
+    begin (device->getCurrentSampleRate(), device->getInputLatencyInSamples(), device->getOutputLatencyInSamples(), device->getActiveInputChannels());
+}
 
-    const auto active = device->getActiveInputChannels();
+void AudioEngine::prepareOffline (double rate) { begin (rate, 0, 0, {}); }
+
+bool AudioEngine::isReadyToRoll() const noexcept { return disk->primedGeneration.load (std::memory_order_acquire) == lastGeneration; }
+
+void AudioEngine::begin (double rate, int inputLatency, int outLatency, const juce::BigInteger& active)
+{
+    sampleRate.store (rate);
+    outputLatency.store (outLatency);
+    deviceLatency.store (inputLatency + outLatency);
+
     int packed = 0;
     for (int i = 0; i < maxInputs; ++i)
         inputMap[(size_t) i] = active[i] ? packed++ : -1;
@@ -219,16 +231,22 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     // No callback can be running yet, so plugins can be told about a new sample rate here.
     swapPlan();
     if (plan != nullptr)
-        for (auto& e : plan->entries)
+    {
+        const auto prepare = [rate] (PlanEntry& e)
         {
-            e.track->smoothersReady = false;
+            if (e.track != nullptr)
+                e.track->smoothersReady = false;
             if (e.instrument != nullptr && ! juce::approximatelyEqual (e.instrument->getPreparedRate(), rate))
                 e.instrument->prepare (rate);
             if (e.inserts != nullptr)
                 for (auto& p : e.inserts->slots)
                     if (! juce::approximatelyEqual (p->getPreparedRate(), rate))
                         p->prepare (rate);
-        }
+        };
+        for (auto& e : plan->entries)
+            prepare (e);
+        prepare (plan->master);
+    }
 
     deviceRunning.store (true);
 }
@@ -501,6 +519,124 @@ void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playin
     e.instrument->process (trackL, trackR, n, &trackMidi);
 }
 
+void AudioEngine::applyParameters (const PlanEntry& e, bool playing) noexcept
+{
+    if (e.curves != nullptr)
+        for (auto& p : e.curves->parameters)
+            p.slot->setParameter (p.index, mix::valueAt (p.curve, timelineAt (playPos + p.ahead, playing), 0.0f));
+}
+
+void AudioEngine::applyFader (PlanEntry& e, float* left, float* right, int n, float manualGain, bool stereo, bool playing) noexcept
+{
+    auto& t = *e.track;
+    const float manualPan = t.pan.load (std::memory_order_relaxed), manualVca = t.vca.load (std::memory_order_relaxed);
+    const bool muted = t.mute.load (std::memory_order_relaxed);
+    const auto fixed = panGains (muted ? 0.0f : manualGain * manualVca, manualPan, stereo);
+
+    if (! t.smoothersReady)
+    {
+        t.gainL.reset (sampleRate.load (std::memory_order_relaxed), 0.02);
+        t.gainR.reset (sampleRate.load (std::memory_order_relaxed), 0.02);
+        t.gainL.setCurrentAndTargetValue (fixed.left);
+        t.gainR.setCurrentAndTargetValue (fixed.right);
+        t.handGain = manualGain;
+        t.handPan = manualPan;
+        t.smoothersReady = true;
+    }
+
+    if (e.curves == nullptr || ! e.curves->movesFader())
+    {
+        t.silent = muted;
+        t.handGain = manualGain;
+        t.handPan = manualPan;
+        t.gainL.setTargetValue (fixed.left);
+        t.gainR.setTargetValue (fixed.right);
+        t.gainL.applyGain (left, n);
+        t.gainR.applyGain (right, n);
+        return;
+    }
+
+    const auto& c = *e.curves;
+    const bool byHand = c.gain.empty() || t.touchGain.load (std::memory_order_relaxed);
+    const bool panByHand = c.pan.empty() || t.touchPan.load (std::memory_order_relaxed);
+    const bool vcaByHand = c.vca.empty() || t.touchVca.load (std::memory_order_relaxed);
+    const auto db = [] (const Curve& curve, juce::int64 at) { return juce::Decibels::decibelsToGain (mix::valueAt (curve, at, 0.0f), -80.0f); };
+
+    for (int done = 0; done < n;)
+    {
+        // Follow the curves in short straight pieces.
+        const int run = juce::jmin (32, n - done);
+        const auto at = timelineAt (playPos + e.downstream + done + run, playing);
+        const float ease = juce::jmin (1.0f, (float) run / (0.01f * (float) sampleRate.load (std::memory_order_relaxed)));
+        t.handGain = byHand ? t.handGain + (manualGain - t.handGain) * ease : db (c.gain, at);
+        t.handPan = panByHand ? t.handPan + (manualPan - t.handPan) * ease : mix::valueAt (c.pan, at, 0.0f);
+        t.silent = muted || (! c.mute.empty() && mix::heldAt (c.mute, at, 0.0f) >= 0.5f);
+        const auto g = panGains (t.silent ? 0.0f : t.handGain * (vcaByHand ? manualVca : db (c.vca, at)), t.handPan, stereo);
+
+        const float fromL = t.gainL.getCurrentValue(), fromR = t.gainR.getCurrentValue();
+        const float stepL = (g.left - fromL) / (float) run, stepR = (g.right - fromR) / (float) run;
+        for (int i = 0; i < run; ++i)
+        {
+            left[done + i]  *= fromL + stepL * (float) (i + 1);
+            right[done + i] *= fromR + stepR * (float) (i + 1);
+        }
+        t.gainL.setCurrentAndTargetValue (g.left);
+        t.gainR.setCurrentAndTargetValue (g.right);
+        done += run;
+    }
+}
+
+void AudioEngine::send (PlanEntry& from, const Route& r, const float* left, const float* right, int n, bool muted, bool playing) noexcept
+{
+    auto& e = *r.edge;
+    auto* destL = r.to < 0 ? mixL : plan->entries[(size_t) r.to].track->busL.data();
+    auto* destR = r.to < 0 ? mixR : plan->entries[(size_t) r.to].track->busR.data();
+
+    const bool audible = e.open.load (std::memory_order_relaxed) && ! muted;
+    const bool automated = ! r.level.empty() && ! e.touch.load (std::memory_order_relaxed);
+    const float manual = e.gain.load (std::memory_order_relaxed);
+    if (e.current < 0.0f)
+        e.current = audible && ! automated ? manual : 0.0f;
+
+    if (r.delay == nullptr && ! automated && juce::exactlyEqual (e.current, audible ? manual : 0.0f))
+    {
+        if (e.current > 0.0f)
+        {
+            juce::FloatVectorOperations::addWithMultiply (destL, left, e.current, n);
+            juce::FloatVectorOperations::addWithMultiply (destR, right, e.current, n);
+        }
+        return;
+    }
+
+    juce::FloatVectorOperations::copy (edgeL, left, n);
+    juce::FloatVectorOperations::copy (edgeR, right, n);
+    if (r.delay != nullptr)
+        r.delay->process (edgeL, edgeR, n);
+
+    // A curve is followed in short straight pieces; anything else changes by at most full scale in 20 ms.
+    for (int done = 0; done < n;)
+    {
+        const int run = automated ? juce::jmin (32, n - done) : n;
+        float target = audible ? manual : 0.0f;
+        if (automated && audible)
+            target = juce::Decibels::decibelsToGain (mix::valueAt (r.level, timelineAt (playPos + from.downstream - r.wait + done + run, playing), 0.0f), -80.0f);
+        else
+        {
+            const float limit = (float) (run / (0.02 * juce::jmax (1.0, sampleRate.load (std::memory_order_relaxed))));
+            target = e.current + juce::jlimit (-limit, limit, target - e.current);
+        }
+        const float step = (target - e.current) / (float) run;
+        for (int i = 0; i < run; ++i)
+        {
+            const float g = e.current + step * (float) (i + 1);
+            destL[done + i] += edgeL[done + i] * g;
+            destR[done + i] += edgeR[done + i] * g;
+        }
+        e.current = target;
+        done += run;
+    }
+}
+
 void AudioEngine::processSlice (const float* const* in, int numIn, float* const* out, int numOut,
                                 int offset, int n) noexcept
 {
@@ -540,104 +676,112 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
 
     if (plan != nullptr)
     {
-        bool anySolo = false;
-        for (auto& e : plan->entries)
-            anySolo = anySolo || e.track->solo.load (std::memory_order_relaxed);
-
         juce::int64 missing = 0;
 
         for (auto& e : plan->entries)
         {
             auto& t = *e.track;
             const bool stereo = t.stereo.load (std::memory_order_relaxed);
-            const int firstInput = t.inputChannel.load (std::memory_order_relaxed);
-            const float* inL = inputPointer (firstInput);
-            const float* inR = stereo ? inputPointer (firstInput + 1) : inL;
+            const auto readPos = playPos + e.getReadAhead();
+            applyParameters (e, playing);
 
-            t.inputMeter.push (0, inL, n);
-            t.inputMeter.push (1, inR, n);
-
-            const auto readPos = playPos + e.getLatency();
-
-            if (playing)
-                missing += t.playback.read (generation, readPos, trackL, trackR, n);
-            else
-                t.playback.discardStale (generation);
-
-            const bool recordingThis = capture && e.take != nullptr;
-
-            if (! playing || recordingThis)      // a recording track plays its input, not old clips
+            if (e.isBus)
             {
-                juce::FloatVectorOperations::clear (trackL, n);
-                juce::FloatVectorOperations::clear (trackR, n);
+                juce::FloatVectorOperations::copy (trackL, t.busL.data(), n);
+                juce::FloatVectorOperations::copy (trackR, t.busR.data(), n);
+                juce::FloatVectorOperations::clear (t.busL.data(), n);
+                juce::FloatVectorOperations::clear (t.busR.data(), n);
             }
             else
             {
-                // Nothing from before the start point is heard, and a start in mid-song ramps up over 256 samples.
-                for (int i = 0; i < n && readPos + i < startPos + 256; ++i)
-                {
-                    const auto since = readPos + i - startPos;
-                    const float g = since < 0 ? 0.0f : startPos > 0 ? (float) since / 256.0f : 1.0f;
-                    trackL[i] *= g;
-                    trackR[i] *= g;
-                }
+                const int firstInput = t.inputChannel.load (std::memory_order_relaxed);
+                const float* inL = inputPointer (firstInput);
+                const float* inR = stereo ? inputPointer (firstInput + 1) : inL;
 
-                if (stopping)
+                t.inputMeter.push (0, inL, n);
+                t.inputMeter.push (1, inR, n);
+
+                if (playing)
+                    missing += t.playback.read (generation, readPos, trackL, trackR, n);
+                else
+                    t.playback.discardStale (generation);
+
+                const bool recordingThis = capture && e.take != nullptr;
+
+                if (! playing || recordingThis)      // a recording track plays its input, not old clips
                 {
-                    for (int i = 0; i < ramp; ++i)
+                    juce::FloatVectorOperations::clear (trackL, n);
+                    juce::FloatVectorOperations::clear (trackR, n);
+                }
+                else
+                {
+                    // Nothing from before the start point is heard, and a start in mid-song ramps up over 256 samples.
+                    for (int i = 0; i < n && readPos + i < startPos + 256; ++i)
                     {
-                        const float g = 1.0f - (float) (i + 1) / (float) ramp;
+                        const auto since = readPos + i - startPos;
+                        const float g = since < 0 ? 0.0f : startPos > 0 ? (float) since / 256.0f : 1.0f;
                         trackL[i] *= g;
                         trackR[i] *= g;
                     }
-                    juce::FloatVectorOperations::clear (trackL + ramp, n - ramp);
-                    juce::FloatVectorOperations::clear (trackR + ramp, n - ramp);
+
+                    if (stopping)
+                    {
+                        for (int i = 0; i < ramp; ++i)
+                        {
+                            const float g = 1.0f - (float) (i + 1) / (float) ramp;
+                            trackL[i] *= g;
+                            trackR[i] *= g;
+                        }
+                        juce::FloatVectorOperations::clear (trackL + ramp, n - ramp);
+                        juce::FloatVectorOperations::clear (trackR + ramp, n - ramp);
+                    }
                 }
-            }
 
-            if (recordingThis)
-                e.take->push (capturePos, inL, inR, captureFrames);
+                if (recordingThis)
+                    e.take->push (capturePos, inL, inR, captureFrames);
 
-            if (e.instrument != nullptr)
-            {
-                juce::FloatVectorOperations::clear (trackL, n);
-                juce::FloatVectorOperations::clear (trackR, n);
-                playInstrument (e, readPos, playing, n);
-            }
-            else if (t.monitor.load (std::memory_order_relaxed))
-            {
-                juce::FloatVectorOperations::add (trackL, inL, n);
-                juce::FloatVectorOperations::add (trackR, inR, n);
+                if (e.instrument != nullptr)
+                {
+                    juce::FloatVectorOperations::clear (trackL, n);
+                    juce::FloatVectorOperations::clear (trackR, n);
+                    playInstrument (e, readPos, playing, n);
+                }
+                else if (t.monitor.load (std::memory_order_relaxed))
+                {
+                    juce::FloatVectorOperations::add (trackL, inL, n);
+                    juce::FloatVectorOperations::add (trackR, inR, n);
+                }
+
             }
 
             // Recording was taken above, before the plugins, so takes are always the clean input.
             if (e.inserts != nullptr)
                 e.inserts->process (trackL, trackR, n);
 
-            const bool audible = ! t.mute.load (std::memory_order_relaxed)
-                                 && (! anySolo || t.solo.load (std::memory_order_relaxed));
-            const auto g = panGains (audible ? t.gain.load (std::memory_order_relaxed) : 0.0f,
-                                     t.pan.load (std::memory_order_relaxed), stereo);
-
-            if (! t.smoothersReady)
+            if (t.invert.load (std::memory_order_relaxed))
             {
-                t.gainL.reset (sampleRate.load (std::memory_order_relaxed), 0.02);
-                t.gainR.reset (sampleRate.load (std::memory_order_relaxed), 0.02);
-                t.gainL.setCurrentAndTargetValue (g.left);
-                t.gainR.setCurrentAndTargetValue (g.right);
-                t.smoothersReady = true;
+                juce::FloatVectorOperations::negate (trackL, trackL, n);
+                juce::FloatVectorOperations::negate (trackR, trackR, n);
             }
 
-            t.gainL.setTargetValue (g.left);
-            t.gainR.setTargetValue (g.right);
-            t.gainL.applyGain (trackL, n);
-            t.gainR.applyGain (trackR, n);
+            bool anyPre = false;
+            for (auto& r : e.routes)
+                anyPre = anyPre || r.edge->preFader.load (std::memory_order_relaxed);
+            if (anyPre)
+            {
+                juce::FloatVectorOperations::copy (preL, trackL, n);
+                juce::FloatVectorOperations::copy (preR, trackR, n);
+            }
 
+            applyFader (e, trackL, trackR, n, t.gain.load (std::memory_order_relaxed), stereo, playing);
             t.outputMeter.push (0, trackL, n);
             t.outputMeter.push (1, trackR, n);
 
-            juce::FloatVectorOperations::add (mixL, trackL, n);
-            juce::FloatVectorOperations::add (mixR, trackR, n);
+            for (auto& r : e.routes)
+            {
+                const bool pre = r.edge->preFader.load (std::memory_order_relaxed);
+                send (e, r, pre ? preL : trackL, pre ? preR : trackR, n, pre && t.silent, playing);
+            }
         }
 
         if (missing > 0)
@@ -645,10 +789,25 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
     }
 
     // Master ------------------------------------------------------------------
-    masterSmoothed.setTargetValue (masterGain.load (std::memory_order_relaxed));
+    const float masterLevel = masterGain.load (std::memory_order_relaxed);
+    bool automated = false;
+    if (plan != nullptr)
+    {
+        auto& m = plan->master;
+        applyParameters (m, playing);
+        if (m.inserts != nullptr)
+            m.inserts->process (mixL, mixR, n);
+        if (m.track != nullptr && m.curves != nullptr && m.curves->movesFader())
+        {
+            applyFader (m, mixL, mixR, n, masterLevel, true, playing);
+            automated = true;
+        }
+    }
+
+    masterSmoothed.setTargetValue (masterLevel);
     for (int i = 0; i < n; ++i)
     {
-        const float g = masterSmoothed.getNextValue();
+        const float level = masterSmoothed.getNextValue(), g = automated ? 1.0f : level;
         const float l = mixL[i] * g, r = mixR[i] * g;
         mixL[i] = std::isfinite (l) ? l : 0.0f;       // never send NaN or infinity to the speakers
         mixR[i] = std::isfinite (r) ? r : 0.0f;

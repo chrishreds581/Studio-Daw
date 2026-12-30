@@ -21,10 +21,13 @@
 | Click | On every beat; a one-bar count-in lasts exactly one bar |
 | Conversion | Sample-rate conversion errors and aliases are below -100 dB |
 | Instruments | Every built-in preset sounds, stops and reopens; notes start on the exact sample and in tune; nothing hangs; live playing is recorded in time |
+| Routing | Buses, nested buses, sends, solo, VCAs and polarity give the exact expected samples; with plugins on tracks, buses, effect returns and the master everything still lines up to the sample, live and exported |
+| Automation | Level, pan, mute, send, VCA, master and plugin curves act at the right moment behind latency and inside loops; fader moves are recorded, replayed and undone |
+| Built-in effects | Every preset at every rate stays finite and recovers from bad input; EQ bands, compressor levels, gate, limiter ceiling, delay times and reverb decay are measured |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery` or `Plugins` runs one group.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments` or `Mixer` runs one group.
 
 ## What this can't show
 

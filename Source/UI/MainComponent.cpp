@@ -129,6 +129,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     button (moveButton, "Move the transport to the top or bottom", [this] { moveTransport(); });
     button (addTrackButton, "Add an audio track", [this] { session.addTrack(); });
     button (addInstrumentButton, "Add a virtual instrument", [this] { pluginUi.showInstrumentPicker ({}, addInstrumentButton); });
+    button (addBusButton, "Add a bus, an effect bus or a VCA fader", [this] { newBusMenu (pluginUi).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addBusButton)); });
     button (undoButton, "Undo (Ctrl/Cmd+Z)", [this] { session.undo(); });
     button (redoButton, "Redo (Ctrl/Cmd+Shift+Z)", [this] { session.redo(); });
     button (importButton, "Import audio or MIDI. You can also drop files onto the tracks.", [this] { showImportDialog(); });
@@ -778,9 +779,10 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 void MainComponent::refreshRows()
 {
     const auto& tracks = session.getData().tracks;
-    bool same = rows.size() == tracks.size();
+    const bool master = session.getData().master.shownLane.isNotEmpty();
+    bool same = rows.size() == tracks.size() + (master ? 1 : 0);
     for (size_t i = 0; same && i < rows.size(); ++i)
-        same = rows[i]->getTrackId() == tracks[i].id;
+        same = rows[i]->getTrackId() == (i < tracks.size() ? tracks[i].id : juce::String ("master"));
 
     if (! same)
         rebuildRows();
@@ -795,7 +797,10 @@ void MainComponent::refreshRows()
 void MainComponent::rebuildRows()
 {
     rows.clear();
-    for (auto& t : session.getData().tracks)
+    auto channels = session.getData().tracks;
+    if (session.getData().master.shownLane.isNotEmpty())
+        channels.push_back (session.getData().master);
+    for (auto& t : channels)
     {
         auto row = std::make_unique<TrackRow> (pluginUi, editor, t.id, (int) rows.size(), view, waveforms);
         rowHolder.addAndMakeVisible (*row);
@@ -819,7 +824,7 @@ void MainComponent::timerCallback()
     playButton.setToggleState (rolling && ! session.isRecording(), juce::dontSendNotification);
     recordButton.setToggleState (session.isRecording(), juce::dontSendNotification);
 
-    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &exportButton, &audioButton, &importButton, &addTrackButton, &addInstrumentButton })
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &exportButton, &audioButton, &importButton, &addTrackButton, &addInstrumentButton, &addBusButton })
         b->setEnabled (! session.isRecording());
     rewind.setEnabled (! session.isRecording());
 
@@ -846,7 +851,7 @@ void MainComponent::timerCallback()
         ruler.repaint();
     }
 
-    std::vector<Peaks> levels;
+    std::map<juce::String, Peaks> levels;
     for (auto& r : rows)
     {
         Peaks shown;
@@ -855,15 +860,18 @@ void MainComponent::timerCallback()
         {
             // While armed, show what will be recorded; otherwise, what is heard.
             const auto in = Peaks::take (runtime->inputMeter), out = Peaks::take (runtime->outputMeter);
-            shown = t->arm && ! t->isInstrument ? in : out;
+            shown = t->records() && ! t->isInstrument ? in : out;
         }
-        levels.push_back (shown);
+        levels[r->getTrackId()] = shown;
+        r->followAutomation();
         r->showLevels (shown);
         r->tick (playhead);
     }
     const auto masterLevels = Peaks::take (engine.masterMeter);
     masterMeter.update (masterLevels);
     console.showLevels (levels, masterLevels);
+    if (console.isVisible())
+        console.followAutomation();
 
     if (ticks % 60 == 0)
         enableNewMidiInputs();
@@ -932,6 +940,8 @@ void MainComponent::resized()
         top.removeFromLeft (2);
         addInstrumentButton.setBounds (top.removeFromLeft (92));
     }
+    top.removeFromLeft (mixView ? 2 : 8);
+    addBusButton.setBounds (top.removeFromLeft (54));
     titleLabel.setBounds (top);
 
     // Transport, along the top or bottom

@@ -38,6 +38,29 @@ struct InsertData
     juce::String id;
 };
 
+/** A copy of a track's sound going to a bus as well as to its main output. */
+struct SendData
+{
+    juce::String target;               // bus id
+    float levelDb = -10.0f;
+    bool on = true, preFader = false;
+};
+
+struct AutomationPoint
+{
+    juce::int64 position = 0;
+    float value = 0.0f;
+};
+
+/** One automated setting. Targets: "gain" and "send:<bus id>" in dB, "pan" -1 to 1, "mute" 0 or 1, and
+    "param:<insert id>:<parameter index>" 0 to 1. */
+struct AutomationData
+{
+    juce::String target;
+    bool on = true;
+    std::vector<AutomationPoint> points;
+};
+
 struct TrackData
 {
     juce::String id, name;
@@ -49,12 +72,30 @@ struct TrackData
     std::vector<InsertData> inserts;
     bool isInstrument = false;
     InsertData instrument;             // for instrument tracks
+    bool isBus = false, isVca = false; // a VCA only scales the levels of tracks that name it
+    juce::String output;               // bus id; empty is the master
+    juce::String vca;
+    std::vector<SendData> sends;
+    std::vector<AutomationData> automation;
+    bool invert = false, writeAutomation = false;
+    juce::String shownLane;            // the automation drawn on the track; empty shows clips
+
+    /** Whether pressing record does anything for this track. */
+    bool records() const { return arm && ! isBus && ! isVca; }
+
+    const AutomationData* findAutomation (const juce::String& target) const
+    {
+        for (auto& a : automation)
+            if (a.target == target)
+                return &a;
+        return nullptr;
+    }
 };
 
 /** The saved document. Plain data; positions and lengths are in samples at `sampleRate`. */
 struct SessionData
 {
-    static constexpr int formatVersion = 1;
+    static constexpr int formatVersion = 2;       // 2 added buses, sends and automation
 
     double sampleRate = 0.0;           // 0 until the first audio exists
     float masterDb = 0.0f;
@@ -66,6 +107,9 @@ struct SessionData
     Loop loop;
     double snap = 1.0;                 // see TimeGrid::division
     std::vector<TrackData> tracks;
+    TrackData master;                  // its plugins and automation; its level is masterDb
+
+    SessionData() { master.id = "master"; master.name = "Master"; master.stereo = true; }
 
     juce::int64 getLength() const;
     bool hasAudio() const;             // or MIDI

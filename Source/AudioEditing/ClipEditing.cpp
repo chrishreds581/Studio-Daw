@@ -36,7 +36,7 @@ static void fitFades (ClipData& c)
     c.fadeOut = juce::jlimit ((int64) 0, c.length - c.fadeIn, c.fadeOut);
 }
 
-static bool belongs (const ClipData& c, const TrackData& t) { return c.isMidi() == t.isInstrument; }
+static bool belongs (const ClipData& c, const TrackData& t) { return c.isMidi() == t.isInstrument && ! t.isBus && ! t.isVca; }
 
 void move (SessionData& d, const Selection& s, int64 delta, int trackDelta)
 {
@@ -259,6 +259,22 @@ void setTempo (SessionData& d, Tempo t)
                 scale (c.length);
                 scale (c.sourceOffset);
             }
+
+    // Automation goes with whatever it belongs to: notes move with the tempo, recordings don't.
+    const auto follow = [&] (TrackData& track, bool moves)
+    {
+        if (moves)
+            for (auto& a : track.automation)
+                for (auto& p : a.points)
+                    scale (p.position);
+    };
+    bool recordings = false;
+    for (auto& track : d.tracks)
+        for (auto& c : track.clips)
+            recordings = recordings || ! c.isMidi();
+    for (auto& track : d.tracks)
+        follow (track, track.isInstrument || ((track.isBus || track.isVca) && ! recordings));
+    follow (d.master, ! recordings);
     scale (d.loop.start);
     scale (d.loop.end);
     d.tempo = t;

@@ -42,8 +42,9 @@ struct TrackRuntime
     explicit TrackRuntime (double sampleRate) : playback (sampleRate) {}
 
     // Written by the message thread, read by the audio thread
-    std::atomic<float> gain { 1.0f }, pan { 0.0f };
-    std::atomic<bool>  mute { false }, solo { false }, monitor { false }, stereo { false };
+    std::atomic<float> gain { 1.0f }, pan { 0.0f }, vca { 1.0f };
+    std::atomic<bool>  touchGain { false }, touchPan { false }, touchVca { false };      // a hand on the control overrides its automation
+    std::atomic<bool>  mute { false }, invert { false }, monitor { false }, stereo { false };
     std::atomic<bool>  playsKeys { false };  // instrument track that should sound live MIDI
     std::atomic<int>   inputChannel { 0 };   // physical device channel; stereo uses this and the next
 
@@ -51,8 +52,10 @@ struct TrackRuntime
     PeakMeter outputMeter, inputMeter;
 
     // Audio thread only
+    std::vector<float> busL { std::vector<float> (AudioChunk::capacity) }, busR { std::vector<float> (AudioChunk::capacity) };
     juce::SmoothedValue<float> gainL, gainR;
-    bool smoothersReady = false;
+    float handGain = 0.0f, handPan = 0.0f;   // what the controls say, smoothed, or the curve while that is in charge
+    bool smoothersReady = false, silent = false;
     std::bitset<128> sounding, live;         // notes started by clips and by hand
     juce::uint32 midiGeneration = 0;
 };

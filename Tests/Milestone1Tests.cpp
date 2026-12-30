@@ -694,7 +694,7 @@ private:
         {
             const auto& tracks = session.getData().tracks;
             const auto any = tracks.empty() ? juce::String() : tracks[(size_t) random.nextInt ((int) tracks.size())].id;
-            switch (random.nextInt (9))
+            switch (random.nextInt (14))
             {
                 case 0: if (tracks.size() < 8) session.addTrack(); break;
                 case 1: if (tracks.size() > 4) session.removeTrack (any); break;
@@ -705,6 +705,16 @@ private:
                 case 6: session.stop(); break;
                 case 7: recordings += session.record (random.nextInt (100000)).wasOk(); break;
                 case 8: session.edit ("Edit", [&] (SessionData& d) { edit::Selection sel; edit::split (d, sel, random.nextInt (100000)); if (random.nextBool()) edit::remove (d, sel); }); if (random.nextInt (4) == 0) session.undo(); break;
+                case 9: if (tracks.size() < 12) random.nextBool() ? session.addBus() : session.addVca(); break;
+                case 10: for (auto& t : tracks) if (t.isBus && random.nextBool()) { session.setOutput (any, t.id); break; } break;
+                case 11: for (auto& t : tracks) if (t.isBus && random.nextBool()) { session.addSend (any, t.id); break; } break;
+                case 12: for (auto& t : tracks) if (t.isVca) { session.editTrack (any, [id = t.id] (TrackData& d) { if (! d.isVca) d.vca = id; }); break; } break;
+                case 13:
+                    session.editTrack (any, [] (TrackData& t) { t.writeAutomation = true; });
+                    session.beginTouch (any, "gain");
+                    for (int i = 0; i < 4; ++i) { session.setControl (any, "gain", random.nextFloat() * -20.0f); juce::Thread::sleep (2); }
+                    session.endTouch (any, "gain");
+                    break;
                 default: break;
             }
             session.poll();
@@ -760,7 +770,7 @@ int main (int argc, char** argv)
         void logMessage (const juce::String& m) override { std::cout << m << std::endl; }
     } runner;
     runner.setAssertOnFailure (false);
-    const auto only = juce::SystemStats::getEnvironmentVariable ("SF_TEST_CATEGORY", {});     // Engine, Recovery or Plugins
+    const auto only = juce::SystemStats::getEnvironmentVariable ("SF_TEST_CATEGORY", {});     // Engine, Recovery, Plugins, Editing, Instruments or Mixer
     const auto seed = args.isEmpty() ? (juce::int64) 0x5f0e : args[0].getLargeIntValue();
     only.isEmpty() ? runner.runAllTests (seed) : runner.runTestsInCategory (only, seed);
 

@@ -73,7 +73,7 @@ private:
     ArrangeEditor editor { session, view };
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" },
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
                      undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" },
                      clickButton { "Click" }, countButton { "Count-in" }, loopButton { "Loop" };
     juce::ComboBox snapBox, signature;
@@ -92,7 +92,7 @@ private:
     Console console { pluginUi };
     juce::Viewport viewport;
     juce::Component rowHolder;
-    std::vector<std::unique_ptr<TrackRow>> rows;
+    std::vector<std::unique_ptr<TrackRow>> rows;      // the master's comes last, when its automation is showing
     juce::ScrollBar scroll { false };
     juce::StringArray inputNames;
     juce::TooltipWindow tooltips { this };

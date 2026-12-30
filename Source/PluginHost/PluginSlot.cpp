@@ -95,6 +95,14 @@ bool PluginSlot::refreshLatency()
     return latency.exchange (now) != now;
 }
 
+void PluginSlot::setParameter (int index, float value) noexcept
+{
+    const auto& all = plugin->getParameters();
+    if (juce::isPositiveAndBelow (index, all.size()))
+        if (auto* p = all.getUnchecked (index); std::abs (p->getValue() - value) > 1.0e-5f)
+            p->setValue (value);
+}
+
 void PluginSlot::process (float* left, float* right, int n, const juce::MidiBuffer* events) noexcept
 {
     const auto mask = dry[0].size() - 1;

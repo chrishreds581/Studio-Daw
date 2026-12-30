@@ -32,7 +32,7 @@ public:
     static bool isScannerCommandLine (const juce::StringArray& commandLine) { return commandLine.contains (scannerFlag); }
 
     // The list ---------------------------------------------------------------
-    /** Usable effects, by manufacturer then name. */
+    /** Built-in effects first, then installed ones by manufacturer and name. */
     std::vector<juce::PluginDescription> getEffects() const;
     /** Built-in instruments first, then installed ones. */
     std::vector<juce::PluginDescription> getInstruments() const;

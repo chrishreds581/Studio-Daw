@@ -1,6 +1,7 @@
 #pragma once
 #include "Session.h"
 #include "../AudioEngine/AudioEngine.h"
+#include "../Mixer/LiveMix.h"
 #include "../AudioEngine/OfflineRenderer.h"
 #include "../PluginHost/PluginHost.h"
 #include "../AudioEditing/AudioImport.h"
@@ -77,6 +78,26 @@ public:
     void setBitDepth (int);
     TrackRuntime* getRuntime (const juce::String& id) const;
 
+    // Mixer ------------------------------------------------------------------
+    // Everywhere a track id is wanted, "master" is the master channel.
+    juce::String addBus (const juce::String& name = {});
+    juce::String addVca (const juce::String& name = {});
+    /** Empty is the master. Fails if it would make a loop. */
+    juce::Result setOutput (const juce::String& trackId, const juce::String& busId);
+    juce::Result addSend (const juce::String& trackId, const juce::String& busId);
+    void removeSend (const juce::String& trackId, const juce::String& busId);
+
+    /** A control's own value, and what it is right now if automation is moving it. See AutomationData for targets. */
+    float getStaticValue (const juce::String& trackId, const juce::String& target) const;
+    float getLiveValue (const juce::String& trackId, const juce::String& target) const;
+    bool isAutomated (const juce::String& trackId, const juce::String& target) const;
+    /** Moves a control. Between begin and endTouch it overrides its automation; if the track is writing, the moves
+        are recorded over the old curve, or added as one point if the transport is stopped. */
+    void setControl (const juce::String& trackId, const juce::String& target, float value);
+    void beginTouch (const juce::String& trackId, const juce::String& target);
+    void endTouch (const juce::String& trackId, const juce::String& target);
+    void editAutomation (const juce::String& trackId, const juce::String& target, const std::function<void (AutomationData&)>&, const juce::String& undoName, const juce::String& mergeKey = {});
+
     // Plugins (refused while recording) ---------------------------------------
     static constexpr int maxInserts = 8;
     juce::Result addPlugin (const juce::String& trackId, const juce::PluginDescription&);
@@ -118,7 +139,15 @@ private:
     void pushUndo (const juce::String& name, const juce::String& mergeKey);
     void restore (SessionData);
     void captureState (InsertData&, const std::shared_ptr<PluginSlot>&);
-    void applyParameters (const TrackData&);
+    void applyLevels() { mixer.applyLevels (data, runtimes, previewTrack); }
+    std::vector<TrackData*> channels();                          // tracks, then the master
+    struct Touch { juce::String id, target; float before = 0.0f; std::vector<AutomationPoint> moves; };
+    Touch* findTouch (const juce::String& id, const juce::String& target);
+    void holdOverAutomation (const Touch&, bool);
+    bool isWriting (const Touch&) const;
+    void recordMove (Touch&);
+    void writeMoves (Touch&);
+    void assignControl (const juce::String& id, const juce::String& target, float value);
     void recoverTakes();
     std::shared_ptr<PluginSlot> instantiate (const InsertData&, double rate, juce::String& error);
     void loadPlugins();
@@ -139,6 +168,8 @@ private:
     Slots retiredPlugins;              // kept until the engine lets go, so they are always deleted on this thread
     juce::StringArray pluginProblems;
     PluginHost* const host;
+    LiveMix mixer;
+    std::vector<Touch> touches;
     double runtimeRate = 0.0;
     std::vector<ActiveTake> takes;
     std::shared_ptr<MidiTake> midiTake;

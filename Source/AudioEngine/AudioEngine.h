@@ -3,6 +3,7 @@
 #include "../AudioRecording/RecordingTake.h"
 #include "../PluginHost/PluginSlot.h"
 #include "../MIDI/MidiEngine.h"
+#include "../Mixer/Route.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 
@@ -19,9 +20,10 @@ namespace sf
     immutable RenderPlan. Retired plans are handed to the disk thread for deletion.
     The engine knows nothing about the UI.
 
-    Plugin delay: a track whose plugins add L samples of latency reads its clips L samples early, so what
-    comes out lines up with every other track. Nothing else is delayed, which keeps live monitoring quick.
-    Playback starts with a short lead-in, as long as the largest L, so the first note isn't cut off.
+    Plugin delay: a track with L samples of latency between its clips and the output, in its own plugins and in the
+    buses it goes through, reads its clips L samples early, so everything lines up at the output. Only where one
+    track takes two paths of different length is the shorter one held back. Playback starts with a short lead-in,
+    as long as the largest L, so the first note isn't cut off.
 */
 class AudioEngine final : public juce::AudioIODeviceCallback
 {
@@ -33,7 +35,13 @@ public:
         std::shared_ptr<const InsertChain> inserts;   // may be null
         std::shared_ptr<PluginSlot> instrument;       // instrument tracks only, with their notes
         std::shared_ptr<const MidiSequence> midi;
+        std::vector<Route> routes;                    // where the output goes; none means nowhere
+        std::shared_ptr<const TrackCurves> curves;    // automation; may be null
+        bool isBus = false;
+        int downstream = 0;                           // latency after this track's fader
 
+        /** From the clips to the final output. */
+        int getReadAhead() const noexcept { return getLatency() + downstream; }
         int getLatency() const noexcept
         {
             return (instrument != nullptr ? instrument->getLatency() : 0) + (inserts != nullptr ? inserts->getLatency() : 0);
@@ -46,7 +54,10 @@ public:
     ~AudioEngine() override;
 
     // Message thread ---------------------------------------------------------
-    void setTracks (std::vector<PlanEntry>, std::shared_ptr<MidiTake> = nullptr);
+    /** Entries must be in processing order: anything feeding a bus before the bus. `master` needs only its plugins
+        and automation. */
+    void setTracks (std::vector<PlanEntry>, PlanEntry master, std::shared_ptr<MidiTake>);
+    void setTracks (std::vector<PlanEntry> entries) { setTracks (std::move (entries), PlanEntry(), nullptr); }
     MidiInputQueue& getMidiInput() noexcept        { return midiInput; }
 
     /** Starts (or relocates) playback. Audio begins once every track has buffered audio.
@@ -78,6 +89,13 @@ public:
     /** Tells plugins where the transport is. */
     juce::AudioPlayHead& getPlayHead() noexcept    { return playHead; }
 
+    // Offline use --------------------------------------------------------------
+    /** Runs without a device: afterwards the caller plays the part of the audio thread through the callback. */
+    void prepareOffline (double sampleRate);
+    /** True once play() can begin without waiting for the disk. */
+    bool isReadyToRoll() const noexcept;
+    int getLeadIn() const noexcept                 { return leadIn; }
+
     // Diagnostics ------------------------------------------------------------
     juce::uint64 getCallbackCount() const noexcept { return callbackCount.load(); }
     /** Track-frames that were silent because the disk couldn't keep up. */
@@ -92,7 +110,7 @@ public:
     void audioDeviceStopped() override;
 
 private:
-    struct RenderPlan { std::vector<PlanEntry> entries; std::shared_ptr<MidiTake> midiTake; };
+    struct RenderPlan { std::vector<PlanEntry> entries; PlanEntry master; std::shared_ptr<MidiTake> midiTake; };
 
     struct Command
     {
@@ -115,6 +133,11 @@ private:
     void handleCommands (int numCommands) noexcept;
     void swapPlan() noexcept;
     void processSlice (const float* const* in, int numIn, float* const* out, int numOut, int offset, int n) noexcept;
+    void begin (double rate, int inputLatency, int outputLatency, const juce::BigInteger& activeInputs);
+    void applyFader (PlanEntry&, float* left, float* right, int n, float manualGain, bool stereoSource, bool playing) noexcept;
+    void applyParameters (const PlanEntry&, bool playing) noexcept;
+    void send (PlanEntry&, const Route&, const float* left, const float* right, int n, bool muted, bool playing) noexcept;
+    juce::int64 timelineAt (juce::int64 stream, bool playing) const noexcept { return playing ? activeLoop.map (juce::jmax (stream, startPos)) : position.load (std::memory_order_relaxed); }
     void addClicks (int n) noexcept;
     void collectLiveMidi (int n) noexcept;
     void playInstrument (PlanEntry&, juce::int64 readPos, bool playing, int n) noexcept;
@@ -141,6 +164,7 @@ private:
     bool hasPendingStart = false;
     std::array<int, maxInputs> inputMap {};      // physical channel -> packed callback index, or -1
     alignas (32) float trackL[maxSlice], trackR[maxSlice], mixL[maxSlice], mixR[maxSlice], silence[maxSlice] {};
+    alignas (32) float preL[maxSlice], preR[maxSlice], edgeL[maxSlice], edgeR[maxSlice];
     juce::MidiBuffer liveMidi, trackMidi;
     double callbackTime = 0.0;
     juce::SmoothedValue<float> masterSmoothed;

@@ -1,5 +1,6 @@
 #include "PluginHost.h"
 #include "../Instruments/BuiltInInstruments.h"
+#include "../Mixer/BuiltInEffects.h"
 
 namespace sf
 {
@@ -202,12 +203,13 @@ void PluginHost::runScannerIfRequested (const juce::StringArray& args)
 //==============================================================================
 std::vector<juce::PluginDescription> PluginHost::getEffects() const
 {
-    std::vector<juce::PluginDescription> effects;
+    auto effects = getBuiltInEffects();
+    const auto builtIn = (std::ptrdiff_t) effects.size();
     for (auto& d : known.getTypes())
         if (! d.isInstrument && d.numInputChannels > 0)
             effects.push_back (d);
 
-    std::sort (effects.begin(), effects.end(), [] (auto& a, auto& b)
+    std::sort (effects.begin() + builtIn, effects.end(), [] (auto& a, auto& b)
     {
         const int m = a.manufacturerName.compareIgnoreCase (b.manufacturerName);
         return m != 0 ? m < 0 : a.name.compareIgnoreCase (b.name) < 0;

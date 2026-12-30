@@ -1,6 +1,6 @@
 #pragma once
 #include "LevelMeter.h"
-#include "PluginUi.h"
+#include "MixerUi.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace sf
@@ -14,11 +14,16 @@ public:
 
     virtual void refresh (const juce::StringArray& inputNames, bool recording);
     void showLevels (Peaks p) { meter.update (p); }
+    /** Moves the controls along with their automation. Call regularly. */
+    virtual void followAutomation();
     const juce::String& getTrackId() const { return id; }
 
     ~TrackControls() override;
 
     static void setUpFader (juce::Slider&, juce::Slider::SliderStyle);
+    /** Connects a slider to a track's level or pan, including automation. */
+    static void connect (juce::Slider&, SessionController&, const juce::String& trackId, const juce::String& target);
+    static void setUpWriteButton (juce::TextButton&, SessionController&, const juce::String& trackId);
 
 protected:
     void showMenu();
@@ -32,7 +37,7 @@ protected:
     juce::Colour colour;
 
     juce::Label name;
-    juce::TextButton arm { "R" }, monitor { "I" }, mute { "M" }, solo { "S" };
+    juce::TextButton arm { "R" }, monitor { "I" }, mute { "M" }, solo { "S" }, write { "W" };
     juce::ComboBox input;
     juce::TextButton instrument;       // takes the input's place on instrument tracks
     juce::Slider gain, pan;
@@ -55,13 +60,19 @@ public:
     void refresh (const juce::StringArray& inputNames, bool recording) override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void followAutomation() override;
     void mouseDown (const juce::MouseEvent& e) override { handledByMenu (e); }
+    /** Tracks first, then buses, then VCAs. */
+    int getGroup() const { return isVca ? 2 : isBus ? 1 : 0; }
 
 private:
     InsertRack rack;
+    SendRack sends;
+    juce::TextButton output, polarity { juce::String::fromUTF8 ("\xc3\x98") };
+    bool isBus = false, isVca = false;
 };
 
-/** The console: a strip per track, and the master fader on the right. */
+/** The console: a strip per track, bus and VCA, and the master on the right. */
 class Console final : public juce::Component
 {
 public:
@@ -70,7 +81,8 @@ public:
     /** Wider strips, for the full-window Mix view. */
     void setLarge (bool);
     void refresh (const juce::StringArray& inputNames, bool recording);
-    void showLevels (const std::vector<Peaks>& tracks, Peaks master);
+    void showLevels (const std::map<juce::String, Peaks>& byTrack, Peaks master);
+    void followAutomation();
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -83,6 +95,8 @@ private:
     juce::Component holder;
     std::vector<std::unique_ptr<ChannelStrip>> strips;
     juce::Slider master;
+    InsertRack masterRack;
+    juce::TextButton masterWrite { "W" }, masterLane { "A" };
     LevelMeter masterMeter { true };
 };
 } // namespace sf

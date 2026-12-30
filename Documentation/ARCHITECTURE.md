@@ -51,13 +51,23 @@ Live notes from keyboards arrive through a queue that the audio thread reads wit
 
 The built-in instruments are presented to the host exactly like installed plugins, so windows, saving, undo, export and delay compensation need nothing special.
 
+## Mixer
+
+`Mixer/MixGraph` works out the signal flow from the document with plain functions: the order to process channels in, how long each path must wait, and which paths solo leaves open. Connections that would make a loop are refused, and dropped if found in a file. `LiveMix` turns the result into the engine's `RenderPlan`. Each connection keeps its smoothed level in an `EdgeRuntime` that outlives plans, so changing the routing doesn't click.
+
+Solo works on connections, not channels: a path is open if it carries something soloed onward or leads to it. Soloing a track keeps its buses and effect returns; soloing a bus keeps what feeds it.
+
+**Automation** curves travel with the plan. Level, pan and VCA curves are followed in 32-sample pieces, and plugin settings once per block of up to 1024 samples. Each is read at the moment its audio will be heard, allowing for the latency still ahead of it. While a control is held, an atomic flag lets the hand override the curve. Moves are thinned and written into the document on release.
+
+**Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing.
+
 ## Plugins
 
 `PluginHost` finds and loads VST3 files. Each file is inspected by a second copy of the app that exits afterwards, so a plugin that crashes or hangs is listed as failed and nothing else is affected.
 
 `PluginSlot` presents every effect as stereo in, stereo out. It removes infinite or NaN output, and its bypass fades to the input delayed by the plugin's latency. Plugins are created and destroyed on the message thread only: ones that are removed wait there until the engine has let go of them.
 
-**Delay compensation.** A track whose plugins add *L* samples of latency reads its clips *L* samples early, so its output lines up with every other track. Nothing is delayed to wait for anything else, so live monitoring on one track isn't slowed by plugins on another. Playback begins with a silent lead-in as long as the largest *L*, so the first note isn't cut off.
+**Delay compensation.** A track with *L* samples of latency between its clips and the output, in its own plugins and in the buses after it, reads its clips *L* samples early, so everything lines up at the output. Only where one channel reaches the output by two paths of different length is the shorter one held back. Live monitoring on one track isn't slowed by plugins on another. Playback begins with a silent lead-in as long as the largest *L*, so the first note isn't cut off.
 
 Recording is taken before the plugins. An export uses its own copies of the plugins, so playback isn't disturbed.
 
