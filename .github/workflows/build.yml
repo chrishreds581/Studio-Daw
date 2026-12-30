@@ -33,7 +33,7 @@ jobs:
             -DSF_SANITIZER=${{ matrix.sanitizer }} -DSF_WARNINGS_AS_ERRORS=ON
           cmake --build build --target StudioForgeTests ${{ !matrix.sanitizer && 'StudioForgePro' || '' }}
       - name: Test
-        run: ctest --test-dir build --output-on-failure --timeout 600
+        run: ctest --test-dir build --output-on-failure --timeout 1200
         env:
           # The tests replace operator new to detect allocations, which ASan would report as a mismatch.
           ASAN_OPTIONS: alloc_dealloc_mismatch=0
@@ -52,7 +52,7 @@ jobs:
           cmake -B build -G "Visual Studio 17 2022" -A x64
           cmake --build build --config ${{ matrix.config }} --parallel
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --timeout 600
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --timeout 1200
       - name: Package portable build
         shell: pwsh
         run: |

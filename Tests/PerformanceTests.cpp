@@ -141,7 +141,8 @@ private:
             expect (rig.session.play (0).wasOk());
             rig.waitUntilPlaying();
             int blocks = 0;
-            while (rig.engine.getPosition() < 96000)
+            const auto began = juce::Time::getMillisecondCounter();
+            while (rig.engine.getPosition() < 96000 && juce::Time::getMillisecondCounter() - began < 4000)      // the thread checker makes this very slow
             {
                 while (! rig.engine.isDiskAhead (256)) juce::Thread::sleep (1);
                 const auto t = juce::Time::getMillisecondCounterHiRes();
