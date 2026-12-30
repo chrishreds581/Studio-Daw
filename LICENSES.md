@@ -7,12 +7,15 @@
 | VST3 SDK (bundled with JUCE) | 3.8 | MIT | Loading VST3 plugins |
 | [LAME](https://lame.sourceforge.io) | 3.99.5 | LGPL 2 or later | MP3 export |
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and [Linear](https://github.com/Signalsmith-Audio/linear) | 1.4.0 and 0.6.4 | MIT | Changing the speed of recordings |
+| [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) | 0.7.0 | MIT, copyright 2023 Steven Atkinson | Playing captured amps |
+| [Eigen](https://eigen.tuxfamily.org) | 5.0 | MPL 2.0 | Fast matrix sums for captured amps |
+| [JSON for Modern C++](https://github.com/nlohmann/json) | 3.12.0 | MIT, copyright Niels Lohmann | Reading `.nam` files |
 
 JUCE bundles further third-party code, listed in its `JUCE.spdx.json`.
 
 ## What this means for distribution
 
-With no commercial licences in place, these components are used under AGPLv3 and GPLv3. Anyone given a build must then be offered the complete source code of 581 under AGPLv3.
+With no commercial licences in place, these components are used under AGPLv3 and GPLv3. Anyone given a build of 581 or 581 Amps must then be offered its complete source code under AGPLv3.
 
 To distribute it as closed-source software you need both:
 

@@ -6,6 +6,8 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 
 **Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has guitar amps and pedals, take comping, and tempo changes that recordings can follow. [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
+The amps and effects also come as a separate app and plugin, **581 Amps**, for just plugging in and playing: [see below](#581-amps).
+
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
 ![The Mix tab, with buses, sends and a VCA](Documentation/Images/mixer.png)
@@ -21,6 +23,7 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - 581 Pro EQ: eight bands over a live spectrum, each stereo, left, right, mid or side, and able to move with the sound
 - 581 Tube EQ, and three compressors with their own character: FET (fast and aggressive), Opto (smooth) and Bus (glue)
 - 581 Guitar Amp: five channels from clean to djent, a modelled tone stack and power stage, five cabinets, a movable mic and a noise gate
+- 581 Dual Amp: two Neural Amp Modeler (`.nam`) captures side by side, each with its own impulse response, tone, pan and level
 - 581 Drive Pedal (overdrive, clear drive, distortion, fuzz, boost), Modulation (chorus, flanger, phaser, tremolo, vibrato) and Wah
 - 581 Cabinet: loads your own impulse responses and keeps them in the session
 - 581 Bass Rig: clean, compressed lows under a driven top end, with gate, tone controls and cabinets
@@ -36,6 +39,7 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Instrument tracks: your VST3 instruments, or the built-in synth, electric piano, drums and sampler
 - MIDI recording from any keyboard, and a note editor with velocity and quantize
 - VST3 effects on every track and bus: up to eight each, with their own windows, live monitoring, automatic delay compensation, and settings saved in the session
+- 581 Amps: the same amps and effects as an app of their own, and as a plugin for other DAWs
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
@@ -116,6 +120,20 @@ Click **Look** and pick a theme. Change any colour or option and it becomes **My
 To use your own cabinet, set the amp's **Cabinet** to **None**, add **581 Cabinet** after it and drop in an impulse response.
 
 ![581 Guitar Amp](Documentation/Images/guitar.png)
+
+## 581 Amps
+
+Every 581 amp and effect in one window, as an app of its own, a VST3 and, on a Mac, an Audio Unit for Logic Pro and GarageBand.
+
+![581 Amps with two captured amps and two cabinets](Documentation/Images/amps.png)
+
+1. Open **581 Amps**. Click **Settings** in the yellow bar, choose your interface and untick **Mute audio input**. It starts muted so that a laptop's own microphone can't howl.
+2. Pick a rig from the menu at the top, or press **+** to add amps and effects one at a time.
+3. Click a block to open it, click its light to switch it off, and drag it to change the order.
+
+For captured amps, choose the **Dual NAM, wide** rig. Load or drop a `.nam` file and an impulse response on each side. The **<** and **>** buttons step through the other files in the same folder.
+
+**Save rig** puts everything in one file, with the amps and cabinets inside it, ready to share.
 
 ## Takes, speed and tempo
 

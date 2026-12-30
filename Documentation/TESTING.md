@@ -23,6 +23,8 @@
 | Tempo changes | Bars, clicks, notes and MIDI files stay exact across changes of tempo and time signature |
 | Speed and pitch | Length is exact, pitch lands within a few cents, and notes keep their level |
 | Guitar gear | The tone stack matches the circuit; distortion that folds back is more than 80 dB down; every preset at a sensible level; impulse responses are applied exactly and come back with the session |
+| Captured amps | Real `.nam` files of four kinds load and play; each side is exactly its own amp and cabinet; other sample rates sound the same and line up; damaged files are refused; amps change during playback without a pause |
+| 581 Amps | Every rig plays at a sensible level; blocks are moved, added and removed at random while playing; rigs and DAW sessions come back sounding the same; the finished VST3 is loaded and compared with the app |
 | Click | On every beat; a one-bar count-in lasts exactly one bar |
 | Conversion | Sample-rate conversion errors and aliases are below -100 dB |
 | Instruments | Every built-in preset sounds, stops and reopens; notes start on the exact sample and in tune; nothing hangs; live playing is recorded in time |
@@ -43,7 +45,7 @@
 | Installers | On GitHub, the Windows installer is run, the app opened, updated in place and removed; the Mac DMG is mounted, the app copied, its signature and version checked, and opened |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering`, `Themes`, `Takes`, `Tempo`, `Stretch`, `Guitar` or `Performance` runs one group. With `SF_SOAK_MINUTES=30`, `Performance` also records two tracks for 30 simulated minutes over a playing song and compares every sample; that passed on Linux on 2026-12-29.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering`, `Themes`, `Takes`, `Tempo`, `Stretch`, `Guitar`, `Amps` or `Performance` runs one group. With `SF_SOAK_MINUTES=30`, `Performance` also records two tracks for 30 simulated minutes over a playing song and compares every sample; that passed on Linux on 2026-12-29.
 
 ## What this can't show
 

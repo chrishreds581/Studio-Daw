@@ -1,4 +1,4 @@
-#include "../Mixer/EffectBase.h"
+#include "Response.h"
 
 namespace sf::effects
 {
@@ -194,94 +194,31 @@ public:
         : Effect (d, { { "lc", "Low cut", "Shape", 20, 400, 20, 90 }, { "hc", "High cut", "Shape", 2000, 20000, 20000, 8000 }, { "lev", "Level", "Out", -24, 24, 0 }, { "mix", "Mix %", "Out", 0, 100, 100 } },
                   { { "As measured", {} }, { "Trimmed for a mix", { { "lc", 80.0f }, { "hc", 8500.0f } } } }) {}
 
-    static constexpr double longest = 0.5;                   // seconds
-
     juce::Result load (const juce::File& file)
     {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-        if (reader == nullptr || reader->lengthInSamples < 8 || reader->sampleRate <= 0.0)
-            return juce::Result::fail (file.getFileName() + " isn't an audio file 581 can read.");
-        juce::AudioBuffer<float> b (juce::jlimit (1, 2, (int) reader->numChannels), (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 10.0)));
-        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
-
-        // Leave out the silence before the sound arrives, and anything after half a second.
-        const float top = b.getMagnitude (0, b.getNumSamples());
-        if (! std::isfinite (top) || top < 1.0e-6f)
-            return juce::Result::fail (file.getFileName() + " is silent.");
-        int start = 0;
-        while (b.getMagnitude (start, 1) < top * 0.003f) ++start;
-        start = juce::jmax (0, start - 4);
-        const int length = juce::jmin (b.getNumSamples() - start, (int) (reader->sampleRate * longest));
-        if (b.getNumSamples() > start + length && (double) b.getNumSamples() / reader->sampleRate > 5.0)
-            return juce::Result::fail (file.getFileName() + " is " + juce::String ((double) reader->lengthInSamples / reader->sampleRate, 1) + " seconds long. That looks like a recording, not an impulse response.");
-        juce::AudioBuffer<float> trimmed (b.getNumChannels(), length);
-        for (int c = 0; c < b.getNumChannels(); ++c) trimmed.copyFrom (c, 0, b, c, start, length);
-        const int tail = juce::jmin (length / 4, (int) (reader->sampleRate * 0.01));
-        trimmed.applyGainRamp (length - tail, tail, 1.0f, 0.0f);
-        use (std::move (trimmed), reader->sampleRate, file.getFileNameWithoutExtension());
+        Response next;
+        if (const auto r = next.read (file); r.failed()) return r;
+        use (std::move (next));
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
         return juce::Result::ok();
     }
-    const juce::String& getResponseName() const noexcept          { return title; }
-    const juce::AudioBuffer<float>& getResponse() const noexcept  { return response; }
-    double getTailLengthSeconds() const override                  { return response.getNumSamples() > 0 ? response.getNumSamples() / responseRate : 0.0; }
+    const Response& getResponse() const noexcept { return response; }
+    double getTailLengthSeconds() const override { return response.getSeconds(); }
     std::unique_ptr<juce::Component> createDisplay() override;
 
 private:
-    void use (juce::AudioBuffer<float> b, double r, const juce::String& name)
+    void use (Response r)
     {
-        // Every cabinet ends up about as loud: level the middle of the range, where a guitar lives.
-        double sum = 0.0;
-        int count = 0;
-        for (double hz = 150.0; hz < 4000.0; hz *= 1.06, ++count)
-        {
-            double re = 0, im = 0;
-            for (int i = 0; i < b.getNumSamples(); ++i) { const double a = 2.0 * pi * hz * i / r; re += b.getSample (0, i) * std::cos (a); im += b.getSample (0, i) * std::sin (a); }
-            sum += 10.0 * std::log10 (juce::jmax (1.0e-12, re * re + im * im));
-        }
-        b.applyGain ((float) std::pow (10.0, -sum / count / 20.0));
-        response = b;
-        responseRate = r;
-        title = name;
-        engine.loadImpulseResponse (std::move (b), r, response.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no,
+        response = std::move (r);
+        const bool stereo = response.samples.getNumChannels() > 1;
+        engine.loadImpulseResponse (juce::AudioBuffer<float> (response.samples), response.rate, stereo ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no,
                                     juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
         loaded.store (true);
     }
-    void saveExtra (juce::XmlElement& xml) override
-    {
-        if (response.getNumSamples() == 0) return;
-        juce::MemoryOutputStream m;
-        for (int c = 0; c < response.getNumChannels(); ++c)
-            for (int i = 0; i < response.getNumSamples(); ++i) m.writeFloat (response.getSample (c, i));
-        auto* e = xml.createNewChildElement ("RESPONSE");
-        e->setAttribute ("name", title);
-        e->setAttribute ("rate", responseRate);
-        e->setAttribute ("channels", response.getNumChannels());
-        e->addTextElement (juce::Base64::toBase64 (m.getData(), m.getDataSize()));
-    }
+    void saveExtra (juce::XmlElement& xml) override { response.save (xml); }
     void loadExtra (const juce::XmlElement& xml) override
     {
-        const auto* e = xml.getChildByName ("RESPONSE");
-        if (e == nullptr) return;
-        juce::MemoryOutputStream m;
-        const int channels = juce::jlimit (1, 2, e->getIntAttribute ("channels", 1));
-        const double r = e->getDoubleAttribute ("rate");
-        if (! juce::Base64::convertFromBase64 (m, e->getAllSubText()) || r < 8000.0 || r > 400000.0) return;
-        const int length = (int) (m.getDataSize() / sizeof (float)) / channels;
-        if (length < 8 || length > (int) (r * longest) + 1) return;
-        juce::MemoryInputStream in (m.getData(), m.getDataSize(), false);
-        juce::AudioBuffer<float> b (channels, length);
-        for (int c = 0; c < channels; ++c)
-            for (int i = 0; i < length; ++i)
-            {
-                const float v = in.readFloat();
-                if (! std::isfinite (v)) return;
-                b.setSample (c, i, v);
-            }
-        if (b.getMagnitude (0, length) < 1.0e-9f) return;
-        use (std::move (b), r, e->getStringAttribute ("name"));
+        if (Response r; r.restore (xml)) use (std::move (r));
     }
 
     void prepareToPlay (double r, int n) override
@@ -334,9 +271,7 @@ private:
 
     juce::dsp::Convolution engine { juce::dsp::Convolution::Latency { 0 } };
     std::atomic<bool> loaded { false };
-    juce::AudioBuffer<float> response;                       // message thread only
-    double responseRate = 48000.0;
-    juce::String title;
+    Response response;                                       // message thread only
     std::vector<float> dry[2];
     Matched filters[2];
     float low = 20, high = 20000, level = 1, mix = 1;
@@ -350,7 +285,7 @@ public:
     {
         choose.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> ("Choose a cabinet impulse response", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+            chooser = std::make_unique<juce::FileChooser> ("Choose a cabinet impulse response", juce::File(), Response::wildcard);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const auto& f) { if (f.getResult() != juce::File()) open (f.getResult()); });
         };
         addAndMakeVisible (choose);
@@ -370,33 +305,7 @@ public:
     void filesDropped (const juce::StringArray& f, int, int) override { open (juce::File (f[0])); }
     void paint (juce::Graphics& g) override
     {
-        const auto r = getLocalBounds().withTrimmedTop (32).toFloat();
-        g.setColour (juce::Colour (0xff101214));
-        g.fillRoundedRectangle (r, 4.0f);
-        g.setFont (juce::FontOptions (10.5f));
-        for (int hz : { 50, 100, 200, 500, 1000, 2000, 5000, 10000 })
-        {
-            const float x = r.getX() + r.getWidth() * (float) (std::log (hz / 20.0) / std::log (1000.0));
-            g.setColour (juce::Colours::white.withAlpha (0.12f));
-            g.fillRect (x, r.getY(), 1.0f, r.getHeight());
-            g.setColour (juce::Colours::white.withAlpha (0.5f));
-            g.drawText (hz >= 1000 ? juce::String (hz / 1000) + "k" : juce::String (hz), juce::Rectangle<float> (x + 3.0f, r.getBottom() - 14.0f, 30.0f, 12.0f), juce::Justification::left);
-        }
-        if (curve.empty())
-        {
-            g.setFont (juce::FontOptions (13.0f));
-            g.drawText ("Load or drop an impulse response here", r, juce::Justification::centred);
-            return;
-        }
-        juce::Path line;
-        for (size_t i = 0; i < curve.size(); ++i)
-        {
-            const float x = r.getX() + r.getWidth() * (float) i / (float) (curve.size() - 1), y = r.getY() + r.getHeight() * juce::jlimit (0.0f, 1.0f, (15.0f - curve[i]) / 60.0f);
-            i == 0 ? line.startNewSubPath (x, y) : line.lineTo (x, y);
-        }
-        g.reduceClipRegion (r.toNearestInt());
-        g.setColour (juce::Colour (0xff2f93ea));
-        g.strokePath (line, juce::PathStrokeType (1.8f));
+        Response::paint (g, getLocalBounds().withTrimmedTop (32).toFloat(), curve, "Load or drop an impulse response here");
     }
 
 private:
@@ -409,23 +318,14 @@ private:
     void timerCallback() override
     {
         if (complaint > 0 && --complaint > 0) return;
-        if (shown != cabinet.getResponseName() || label.getText().isEmpty()) refresh();
+        if (shown != cabinet.getResponse().name || label.getText().isEmpty()) refresh();
     }
     void refresh()
     {
-        shown = cabinet.getResponseName();
+        shown = cabinet.getResponse().name;
         label.setText (shown.isEmpty() ? "No cabinet loaded" : shown, juce::dontSendNotification);
         choose.setButtonText (shown.isEmpty() ? "Load cabinet..." : "Change cabinet...");
-        curve.clear();
-        const auto& b = cabinet.getResponse();
-        const double rate = cabinet.getTailLengthSeconds() > 0.0 ? b.getNumSamples() / cabinet.getTailLengthSeconds() : 48000.0;
-        for (int i = 0; b.getNumSamples() > 0 && i < 180; ++i)
-        {
-            const double hz = 20.0 * std::pow (1000.0, i / 179.0);
-            double re = 0, im = 0;
-            for (int k = 0; k < b.getNumSamples(); ++k) { const double a = 2.0 * pi * hz * k / rate; re += b.getSample (0, k) * std::cos (a); im += b.getSample (0, k) * std::sin (a); }
-            curve.push_back ((float) (10.0 * std::log10 (juce::jmax (1.0e-9, re * re + im * im))));
-        }
+        curve = cabinet.getResponse().getCurve();
         repaint();
     }
 

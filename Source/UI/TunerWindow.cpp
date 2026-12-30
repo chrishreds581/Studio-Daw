@@ -4,13 +4,13 @@ namespace sf
 {
 static const juce::Colour inTune { 0xff3fd07f };
 
-TunerPanel::TunerPanel (AudioEngine& e, juce::PropertiesFile& s) : engine (e), settings (s)
+TunerPanel::TunerPanel (TunerTap& t, std::function<double()> rate, juce::PropertiesFile& s) : tap (t), getRate (std::move (rate)), settings (s)
 {
     input.setTooltip ("The input to listen to");
     input.setTextWhenNothingSelected ("No input");
-    input.onChange = [this] { picked = true; engine.tuner.channel.store (input.getSelectedId() - 1); };
+    input.onChange = [this] { picked = true; tap.channel.store (input.getSelectedId() - 1); };
     int id = 1;
-    for (auto& t : getTunings()) tuning.addItem (t.name, id++);
+    for (auto& each : getTunings()) tuning.addItem (each.name, id++);
     tuning.setTooltip ("Pick a tuning to be shown each string's target");
     tuning.setSelectedId (juce::jlimit (1, id - 1, settings.getIntValue ("tuning", 1)), juce::dontSendNotification);
     tuning.onChange = [this] { settings.setValue ("tuning", tuning.getSelectedId()); repaint(); };
@@ -25,7 +25,7 @@ TunerPanel::TunerPanel (AudioEngine& e, juce::PropertiesFile& s) : engine (e), s
     mute.setClickingTogglesState (true);
     look::follow (mute, juce::TextButton::buttonOnColourId, [] { return colours::mute; });
     mute.setTooltip ("Silences everything 581 plays while you tune");
-    mute.onClick = [this] { engine.tuner.muteOutput.store (mute.getToggleState()); };
+    mute.onClick = [this] { tap.muteOutput.store (mute.getToggleState()); };
     for (juce::Component* c : std::initializer_list<juce::Component*> { &input, &tuning, &reference, &mute })
         addAndMakeVisible (c);
     setSize (460, 330);
@@ -34,8 +34,8 @@ TunerPanel::TunerPanel (AudioEngine& e, juce::PropertiesFile& s) : engine (e), s
 
 TunerPanel::~TunerPanel()
 {
-    engine.tuner.channel.store (-1);
-    engine.tuner.muteOutput.store (false);
+    tap.channel.store (-1);
+    tap.muteOutput.store (false);
 }
 
 void TunerPanel::setInputs (const juce::StringArray& names, int preferred)
@@ -55,12 +55,12 @@ void TunerPanel::setInputs (const juce::StringArray& names, int preferred)
     const auto usable = [&] (int id) { return id > 0 && names[id - 1].isNotEmpty(); };
     const int use = usable (before) ? before : usable (preferred + 1) ? preferred + 1 : first;
     input.setSelectedId (use, juce::dontSendNotification);
-    engine.tuner.channel.store (use - 1);
+    tap.channel.store (use - 1);
 }
 
 void TunerPanel::timerCallback()
 {
-    const double rate = engine.getSampleRate();
+    const double rate = getRate();
     if (rate <= 0.0)
         return;
     if (! juce::approximatelyEqual (rate, detectorRate))
@@ -70,7 +70,7 @@ void TunerPanel::timerCallback()
         recent.assign ((size_t) detector->getWindow(), 0.0f);
     }
 
-    const bool fresh = engine.tuner.readLatest (recent);
+    const bool fresh = tap.readLatest (recent);
     const auto found = fresh ? detector->analyse (recent.data()) : PitchDetector::Result();
     if (found.hz > 0.0)
     {

@@ -26,10 +26,12 @@ OutputDir=.
 OutputBaseFilename=581-Windows-Setup
 
 [Tasks]
-Name: desktopicon; Description: "Create a desktop shortcut"
+Name: desktopicon; Description: "Create desktop shortcuts"
 
 [Files]
 Source: "build\StudioForgePro_artefacts\Release\581.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\StudioForgeAmps_artefacts\Release\Standalone\581 Amps.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\StudioForgeAmps_artefacts\Release\VST3\581 Amps.vst3\*"; DestDir: "{autocf}\VST3\581 Amps.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Tidy up after builds that used the app's first name
@@ -40,6 +42,8 @@ Type: files; Name: "{group}\StudioForge Pro.lnk"
 
 [Icons]
 Name: "{group}\581"; Filename: "{app}\581.exe"
+Name: "{group}\581 Amps"; Filename: "{app}\581 Amps.exe"
+Name: "{autodesktop}\581 Amps"; Filename: "{app}\581 Amps.exe"; Tasks: desktopicon
 Name: "{autodesktop}\581"; Filename: "{app}\581.exe"; Tasks: desktopicon
 
 [Registry]

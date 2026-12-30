@@ -571,6 +571,7 @@ std::unique_ptr<juce::AudioPluginInstance> createBuiltInEffect (const juce::Plug
     if (auto p = createEqualiser (d))           return p;
     if (auto p = createMasteringEffect (d))     return p;
     if (auto p = createBassRig (d))             return p;
+    if (auto p = createDualAmp (d))             return p;
     return createGuitarAmp (d);
 }
 
@@ -587,7 +588,7 @@ std::vector<juce::PluginDescription> getBuiltInEffects()
                                        std::tuple ("581:maximizer", "581 Maximizer", "Fx|Dynamics|Mastering"),
                                        std::tuple ("581:amp", "581 Guitar Amp", "Fx|Guitar"), std::tuple ("581:drive", "581 Drive Pedal", "Fx|Guitar"),
                                        std::tuple ("581:cabinet", "581 Cabinet", "Fx|Guitar"), std::tuple ("581:mod", "581 Modulation", "Fx|Guitar|Modulation"),
-                                       std::tuple ("581:wah", "581 Wah", "Fx|Guitar") })
+                                       std::tuple ("581:wah", "581 Wah", "Fx|Guitar"), std::tuple ("581:dualamp", "581 Dual Amp", "Fx|Guitar") })
     {
         juce::PluginDescription d;
         d.name = d.descriptiveName = name;

@@ -1,7 +1,8 @@
 #pragma once
-#include "../AudioEngine/AudioEngine.h"
+#include "../Guitar/TunerTap.h"
 #include "../Guitar/PitchDetector.h"
 #include "../Themes/StudioLookAndFeel.h"
+#include <juce_data_structures/juce_data_structures.h>
 
 namespace sf
 {
@@ -9,7 +10,8 @@ namespace sf
 class TunerPanel final : public juce::Component, private juce::Timer
 {
 public:
-    TunerPanel (AudioEngine&, juce::PropertiesFile&);
+    /** `rate` gives the sample rate now, or 0 when there is no sound. */
+    TunerPanel (TunerTap&, std::function<double()> rate, juce::PropertiesFile&);
     ~TunerPanel() override;
     /** Names by physical channel; empty ones are switched off. `preferred` is used until one is picked by hand. */
     void setInputs (const juce::StringArray&, int preferred);
@@ -18,7 +20,8 @@ public:
 
 private:
     void timerCallback() override;
-    AudioEngine& engine;
+    TunerTap& tap;
+    const std::function<double()> getRate;
     juce::PropertiesFile& settings;
     juce::ComboBox input, tuning;
     juce::Slider reference;

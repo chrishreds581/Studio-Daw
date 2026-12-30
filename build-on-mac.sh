@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds 581 on a Mac.
+# Builds 581 and 581 Amps on a Mac.
 #
-#   bash build-on-mac.sh          builds and tests the app, then makes 581.dmg
+#   bash build-on-mac.sh          builds and tests both apps, then makes 581.dmg
 #   bash build-on-mac.sh xcode    creates the Xcode project and opens it
 #
 # Needs Apple's free Command Line Tools, or full Xcode for the second form. Everything it downloads or
@@ -50,8 +50,8 @@ if [ ! -x "$CMAKE" ]; then
     rm "$WORK/cmake.tgz"
 fi
 
-# Aim for macOS 10.13, or the oldest version this Mac's SDK still supports if that is newer.
-TARGET=10.13
+# Aim for macOS 10.15, or the oldest version this Mac's SDK still supports if that is newer.
+TARGET=10.15
 SDK_INFO="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)/SDKSettings.json"
 OLDEST="$(plutil -extract SupportedTargets.macosx.MinimumDeploymentTarget raw -o - "$SDK_INFO" 2>/dev/null || true)"
 case "$OLDEST" in
@@ -59,6 +59,10 @@ case "$OLDEST" in
     [1-9]*) TARGET="$OLDEST" ;;
 esac
 SETTINGS="-DCMAKE_OSX_ARCHITECTURES=$(uname -m) -DCMAKE_OSX_DEPLOYMENT_TARGET=$TARGET"
+# Intel Macs from 2013 on can run captured amps about twice as fast.
+if [ "$(uname -m)" = x86_64 ] && [ "$(sysctl -n hw.optional.avx2_0 2>/dev/null)" = 1 ]; then
+    SETTINGS="$SETTINGS -DSF_AVX2=ON"
+fi
 
 # --- Xcode project ------------------------------------------------------------
 if [ "$MODE" = xcode ]; then
@@ -66,7 +70,8 @@ if [ "$MODE" = xcode ]; then
     # shellcheck disable=SC2086
     "$CMAKE" -S . -B "$WORK/xcode" -G Xcode $SETTINGS
     open "$WORK/xcode/StudioForgePro.xcodeproj"
-    say "Opened in Xcode. Choose StudioForgePro at the top of the window, then press the Run button."
+    say "Opened in Xcode. At the top of the window, choose StudioForgePro for 581, or
+    StudioForgeAmps_Standalone for 581 Amps. Then press the Run button."
     exit 0
 fi
 
@@ -82,7 +87,7 @@ say "Preparing (downloads JUCE the first time)"
 "$CMAKE" -S . -B "$WORK/app" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release $SETTINGS >"$LOG" 2>&1 \
     || failed "Preparing the build failed."
 
-say "Building 581. This can take 5 to 20 minutes, and the Mac will be busy."
+say "Building 581 and 581 Amps. This can take 10 to 40 minutes, and the Mac will be busy."
 "$CMAKE" --build "$WORK/app" --parallel "$(sysctl -n hw.ncpu)" >>"$LOG" 2>&1 \
     || failed "The build failed."
 
@@ -94,7 +99,8 @@ else
 fi
 
 say "Making the DMG"
-Installers/macOS/make-dmg.sh "$WORK/app/StudioForgePro_artefacts/Release/581.app" "$PWD/581.dmg" >>"$LOG" 2>&1 \
+Installers/macOS/make-dmg.sh "$WORK/app/StudioForgePro_artefacts/Release/581.app" "$PWD/581.dmg" \
+    "$WORK/app/StudioForgeAmps_artefacts/Release" >>"$LOG" 2>&1 \
     || failed "Making the DMG failed."
 
 say "Done: $PWD/581.dmg"

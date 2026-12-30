@@ -24,8 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Intel,         runner: macos-15-intel, target: '10.13', suffix: '' }
-          - { name: Apple Silicon, runner: macos-15,       target: '10.13', suffix: '' }
+          - { name: Intel,         runner: macos-15-intel, target: '10.15', suffix: '' }
+          - { name: Apple Silicon, runner: macos-15,       target: '10.15', suffix: '' }
           # An extra chance of a machine. Its newer Xcode doesn't support targets this old, so it gets its own download.
           - { name: macOS 26,      runner: macos-26,       target: '11.0',  suffix: '-macOS11-or-newer' }
     steps:
@@ -41,12 +41,16 @@ jobs:
       - name: Test on this machine
         run: ctest --test-dir build -C Release --output-on-failure --timeout 1200
       - name: Package DMG
-        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581-macOS-Release${{ matrix.suffix }}.dmg
+        run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581-macOS-Release${{ matrix.suffix }}.dmg build/StudioForgeAmps_artefacts/Release
       - name: Install from the DMG and open it
         run: |
           hdiutil attach "581-macOS-Release${{ matrix.suffix }}.dmg" -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
           ls -la "$RUNNER_TEMP/dmg"
           ditto "$RUNNER_TEMP/dmg/581.app" /Applications/581.app
+          ditto "$RUNNER_TEMP/dmg/581 Amps.app" "/Applications/581 Amps.app"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          ditto "$RUNNER_TEMP/dmg/Plugins for other DAWs/581 Amps.component" ~/Library/Audio/Plug-Ins/Components/"581 Amps.component"
+          test -d "$RUNNER_TEMP/dmg/Plugins for other DAWs/581 Amps.vst3"
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --strict --verbose=2 /Applications/581.app
           want=$(sed -n 's/^project(StudioForgePro VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
@@ -56,11 +60,19 @@ jobs:
           kill -0 $app          # fails if it closed by itself
           screencapture -x opened.png || true
           kill $app
+          "/Applications/581 Amps.app/Contents/MacOS/581 Amps" & app=$!
+          sleep 12
+          kill -0 $app
+          screencapture -x opened-amps.png || true
+          kill $app
+          # Apple's own check of an Audio Unit
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Amp1 Sf58
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: opened-${{ matrix.runner }}
-          path: opened.png
+          path: opened*.png
           if-no-files-found: ignore
           overwrite: true
       - uses: actions/upload-artifact@v4
@@ -71,8 +83,8 @@ jobs:
           overwrite: true
       - name: Debug build
         run: |
-          cmake --build build --config Debug --target StudioForgePro -- -quiet
-          Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Debug/581.app" 581-macOS-Debug${{ matrix.suffix }}.dmg
+          cmake --build build --config Debug --target StudioForgePro StudioForgeAmps_Standalone StudioForgeAmps_VST3 StudioForgeAmps_AU -- -quiet
+          Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Debug/581.app" 581-macOS-Debug${{ matrix.suffix }}.dmg build/StudioForgeAmps_artefacts/Debug
       - uses: actions/upload-artifact@v4
         with:
           name: 581-macOS-Debug${{ matrix.suffix }}

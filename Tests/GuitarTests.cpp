@@ -2,6 +2,7 @@
 #include "TestRig.h"
 #include "../Source/Mixer/EffectBase.h"
 #include "../Source/Guitar/ToneStack.h"
+#include "../Source/Guitar/NamModel.h"
 
 class GuitarTests final : public juce::UnitTest
 {
@@ -14,6 +15,8 @@ public:
         testAmp();
         testPedals();
         testCabinet();
+        testRates();
+        testDualAmp();
         testModulation();
         testWah();
     }
@@ -325,6 +328,174 @@ private:
         again->prepare (48000.0);
         for (auto v : run (*again, 4000, chord)) if (! std::isfinite (v)) { expect (false, "damaged state"); break; }
         folder.deleteRecursively();
+    }
+
+    void testRates()
+    {
+        beginTest ("NAM: changing the sample rate there and back leaves the guitar alone");
+        for (double from : { 44100.0, 88200.0, 96000.0, 192000.0 })
+        {
+            guitar::RateChanger up, down;
+            up.set (from, 48000.0);
+            down.set (48000.0, from);
+            std::vector<float> back, a (4096), b (4096);
+            juce::Random random (1);
+            const auto wave = [&] (double t) { return 0.4 * std::sin (2 * pi * 97.0 * t) + 0.3 * std::sin (2 * pi * 5200.0 * t + 1.0) + 0.1 * std::sin (2 * pi * 15000.0 * t); };
+            for (int at = 0; at < 60000;)
+            {
+                const int n = 1 + random.nextInt (300);
+                for (int i = 0; i < n; ++i) a[(size_t) i] = (float) wave ((at + i) / from);
+                const int inside = up.process (a.data(), n, b.data());
+                const int out = down.process (b.data(), inside, a.data());
+                back.insert (back.end(), a.begin(), a.begin() + out);
+                at += n;
+            }
+            double worst = 0;
+            for (size_t i = 2000; i < back.size(); ++i) worst = juce::jmax (worst, std::abs (back[i] - wave ((double) i / from)));
+            expect (worst < 4.0e-4, juce::String (from) + ": " + juce::String (20.0 * std::log10 (worst), 1) + " dB");
+        }
+    }
+
+    void testDualAmp()
+    {
+        beginTest ("581 Dual Amp: each side is its own amp and cabinet, in its own place");
+        const juce::File examples (SF_NAM_EXAMPLES);
+        const auto big = examples.getChildFile ("wavenet_a1_standard.nam"), small = examples.getChildFile ("wavenet.nam"), lstm = examples.getChildFile ("lstm.nam"), newer = examples.getChildFile ("A2.nam");
+        const auto folder = juce::File::createTempFile ("sf-nam");
+        folder.createDirectory();
+        const auto impulse = [&] (const juce::String& name, std::vector<float> v)
+        {
+            v.resize (2000);
+            juce::String error;
+            const auto f = folder.getChildFile (name);
+            auto take = RecordingTake::create (f, 48000.0, 1, 32, error);
+            take->push (0, v.data(), v.data(), (int) v.size());
+            take->drain();
+            take->finish();
+            while (! take->isClosed()) take->drain();
+            return f;
+        };
+        const auto cabA = impulse ("a.wav", { 1.0f, 0.5f, 0.25f }), cabB = impulse ("b.wav", { 1.0f, -0.6f, 0.2f, 0.1f });
+        const auto load = [&] (PluginSlot& s, int side, const juce::File& f)
+        {
+            const auto r = effects::loadDualAmp (s.getPlugin(), side, f);
+            expect (r.wasOk(), f.getFileName() + ": " + r.getErrorMessage());
+        };
+        const auto same = [&] (const std::vector<float>& a, const std::vector<float>& b, float gain, double within, const char* what)
+        {
+            double worst = 0;
+            for (size_t i = 0; i < a.size(); ++i) worst = juce::jmax (worst, (double) std::abs (a[i] - gain * b[i]));
+            expect (worst < within, juce::String (what) + ": " + juce::String (worst, 7));
+        };
+
+        auto dual = make ("581 Dual Amp");
+        expectEquals (dual->getLatency(), 0);
+        std::vector<float> in;
+        for (int i = 0; i < 24000; ++i) in.push_back (chord (i));
+        same (run (*dual, 24000, chord), in, 1.0f, 1.0e-6, "empty");
+
+        load (*dual, 0, big);
+        load (*dual, 0, cabA);
+        expect (dual->takeEdited());
+        dual->prepare (48000.0);
+        const auto aLeft = run (*dual, 24000, chord);
+        dual->prepare (48000.0);
+        const auto aRight = run (*dual, 24000, chord, 1);
+        same (aLeft, aRight, 1.0f, 1.0e-6, "one amp plays in the middle");
+        logMessage ("  one amp: " + juce::String (rmsDb (aLeft, 6000) - rmsDb (in, 6000), 1) + " dB");
+        expect (rmsDb (aLeft, 6000) > -45.0 && rmsDb (aLeft, 6000) < -5.0, juce::String (rmsDb (aLeft, 6000)));
+
+        auto other = make ("581 Dual Amp");
+        load (*other, 1, small);
+        load (*other, 1, cabB);
+        other->prepare (48000.0);
+        const auto bAlone = run (*other, 24000, chord);
+        load (*dual, 1, small);
+        load (*dual, 1, cabB);
+        dual->prepare (48000.0);
+        const auto l = run (*dual, 24000, chord);
+        dual->prepare (48000.0);
+        const auto r = run (*dual, 24000, chord, 1);
+        same (l, aLeft, 1.0f, 2.0e-4, "left is amp A alone");
+        same (r, bAlone, 1.0f, 2.0e-4, "right is amp B alone");
+
+        set (*dual, "pol", 1.0f);
+        dual->prepare (48000.0);
+        same (run (*dual, 24000, chord, 1), bAlone, -1.0f, 2.0e-4, "B flipped");
+        set (*dual, "pol", 0.0f);
+        set (*dual, "dly", 10.0f);
+        dual->prepare (48000.0);
+        const auto late = run (*dual, 24000, chord, 1);
+        for (int i = 480; i < 24000; i += 101) expectWithinAbsoluteError (late[(size_t) i], bAlone[(size_t) (i - 480)], 2.0e-4f);
+        set (*dual, "dly", 0.0f);
+
+        beginTest ("581 Dual Amp: everything travels in the session, and undoing a knob doesn't lose it");
+        juce::MemoryBlock state;
+        dual->getPlugin().getStateInformation (state);
+        logMessage ("  two amps and two cabinets add " + juce::String ((int) state.getSize() / 1024) + " KB to a session");
+        folder.deleteRecursively();
+        auto again = make ("581 Dual Amp");
+        again->getPlugin().setStateInformation (state.getData(), (int) state.getSize());
+        again->prepare (48000.0);
+        same (run (*again, 24000, chord), l, 1.0f, 1.0e-4, "reopened, left");
+        again->prepare (48000.0);
+        same (run (*again, 24000, chord, 1), r, 1.0f, 1.0e-4, "reopened, right");
+
+        beginTest ("581 Dual Amp: sounds and lines up the same at other sample rates");
+        for (double rate : { 44100.0, 96000.0 })
+        {
+            const auto smooth = [] (double t) { double v = 0; for (double f : { 82.4, 164.8, 247.2, 659.0 }) v += std::sin (2 * pi * f * t); return (float) (0.06 * v * juce::jmin (1.0, t * 20.0)); };
+            set (*again, "acb", 0.0f);                       // a three-sample cabinet has no exact equivalent at another rate
+            again->prepare (48000.0);
+            const auto base = run (*again, 48000, [&] (int i) { return smooth (i / 48000.0); });
+            again->prepare (rate);
+            const int delay = again->getLatency();
+            expect (delay > 20 && delay < 400, juce::String (delay));
+            const auto moved = run (*again, (int) rate + delay, [&] (int i) { return smooth (i / rate); });
+            double wrong = 0, total = 0;
+            for (int k = 60; k < 290; ++k)                   // 300 moments a second fall on a sample at every one of these rates
+            {
+                const double a = base[(size_t) (k * 160)], b = moved[(size_t) (k * (int) (rate / 300.0) + delay)];
+                wrong += (a - b) * (a - b);
+                total += a * a;
+            }
+            const double db = 10.0 * std::log10 (wrong / total);
+            logMessage ("  " + juce::String (rate) + ": " + juce::String (db, 1) + " dB, latency " + juce::String (delay));
+            expect (db < -25.0, juce::String (db, 1));
+        }
+
+        beginTest ("581 Dual Amp: amps can be changed while playing, and bad files are refused");
+        again->prepare (44100.0);
+        juce::Random random (9);
+        const juce::File choices[] = { big, small, lstm, newer };
+        for (int i = 0; i < 24; ++i)
+        {
+            const int side = random.nextInt (2);
+            if (random.nextInt (5) == 0) effects::clearDualAmp (again->getPlugin(), side, random.nextBool());
+            else load (*again, side, choices[random.nextInt (4)]);
+            for (auto v : run (*again, 3000, chord)) if (! (std::abs (v) < 8.0f)) { expect (false, "wild " + juce::String (v)); break; }
+        }
+        const auto text = juce::File::createTempFile (".nam");
+        for (auto* content : { "", "hello", "{}", "[1,2]", "{\"version\":\"0.5.0\",\"architecture\":\"WaveNet\",\"config\":{},\"weights\":[1,2,3]}", "{\"version\":\"0.5.0\",\"architecture\":\"Nothing\",\"config\":{},\"weights\":[]}",
+                               "{\"version\":\"99.0.0\",\"architecture\":\"LSTM\",\"config\":{},\"weights\":[]}", "{\"version\":5,\"architecture\":7,\"config\":3,\"weights\":\"x\"}" })
+        {
+            text.replaceWithText (content);
+            expect (effects::loadDualAmp (again->getPlugin(), 0, text).failed(), content);
+        }
+        auto cut = small.loadFileAsString();
+        text.replaceWithText (cut.substring (0, cut.length() / 2));
+        expect (effects::loadDualAmp (again->getPlugin(), 0, text).failed());
+        text.deleteFile();
+        juce::MemoryBlock junk (state);
+        for (size_t i = 200; i < junk.getSize(); i += 911) junk[i] = 'A';
+        again->getPlugin().setStateInformation (junk.getData(), (int) junk.getSize());
+        again->prepare (48000.0);
+        for (auto v : run (*again, 4000, chord)) if (! std::isfinite (v)) { expect (false, "damaged state"); break; }
+
+        const auto began = juce::Time::getMillisecondCounterHiRes();
+        dual->prepare (48000.0);
+        run (*dual, 96000, chord);
+        logMessage ("  a standard and a small amp use " + juce::String ((juce::Time::getMillisecondCounterHiRes() - began) / 20.0, 1) + "% of one core");
     }
 
     void testModulation()

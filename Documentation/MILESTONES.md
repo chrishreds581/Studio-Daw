@@ -57,7 +57,16 @@ A feature is listed as done only when it is implemented and tested.
 - The amps, pedals and cabinets are 581's own designs, not copies of particular products. The tone stack was checked against a full circuit calculation; the rest was tuned by measurement and still needs guitarists' ears.
 - The built-in cabinets are shaped with filters, not recorded from real speakers. Use 581 Cabinet with an impulse response for a recorded one.
 - 581 Cabinet uses the first half second of an impulse response, and refuses files that look like recordings.
-- No neural (NAM) models yet.
+- 581 Dual Amp plays `.nam` files with one input and one output, using the Neural Amp Modeler project's own engine. 581 can't make captures.
+- Two full-size captures are heavy: on the test machine each took about 14% of one processor core. `build-on-mac.sh` roughly halves that on Intel Macs from 2013 on. Lighter captures (Lite, Feather, Nano) help on older computers.
+- Captures are made at one sample rate, nearly always 48 kHz. At other rates 581 converts there and back, which adds 1.4 ms of latency.
+
+## Known limits of 581 Amps
+
+- Up to 12 blocks in one line. No splitting into two separate chains of effects, except inside the Dual Amp.
+- In a DAW, the blocks' on switches, input, output and tempo can be automated. Knobs inside the blocks can't be yet.
+- No MIDI or footswitch control yet.
+- It starts from 581's effects as they are when added. Changing one there doesn't change your songs in 581.
 
 ## Known limits of mastering and export
 

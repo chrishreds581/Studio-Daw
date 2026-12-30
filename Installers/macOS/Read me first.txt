@@ -1,14 +1,22 @@
-Installing 581
+Installing 581 and 581 Amps
 
-1. Drag 581 onto the Applications folder in this window.
-2. Open 581 from Applications.
+1. Drag 581 and 581 Amps onto the Applications folder in this window.
+2. Open them from Applications.
 
-If macOS says it can't check the app for malware, that is because it isn't signed with a paid Apple
+581 is the recording studio. 581 Amps is every amp and effect by itself, for just plugging in and playing.
+
+To use 581 Amps inside another DAW, open "Plugins for other DAWs" and drag 581 Amps.vst3 onto the VST3
+folder. For Logic Pro and GarageBand, drag 581 Amps.component onto the Audio Units folder.
+
+If macOS says it can't check an app for malware, that is because it isn't signed with a paid Apple
 certificate. To open it anyway:
 
 1. Click Done, not Move to Trash.
 2. Open System Settings, choose Privacy & Security, and scroll down.
-3. Beside the message about 581, click Open Anyway. You only need to do this once.
+3. Beside the message about 581, click Open Anyway. You only need to do this once for each app.
 
-The first time you open 581, allow it to use the microphone. macOS uses that permission for every
-audio interface, and without it recordings are silent.
+The first time you open each one, allow it to use the microphone. macOS uses that permission for every
+audio interface, and without it there is no sound from your guitar.
+
+581 Amps starts with its input muted, in case you're using a laptop's own microphone and speakers. Plug in,
+click Settings at the top, choose your interface, and untick "Mute audio input".

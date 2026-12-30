@@ -187,4 +187,5 @@ std::unique_ptr<juce::AudioPluginInstance> createGuitarAmp (const juce::PluginDe
 std::unique_ptr<juce::AudioPluginInstance> createGuitarEffect (const juce::PluginDescription&);
 /** Loads an impulse response into a "581 Cabinet". Message thread. */
 juce::Result loadCabinet (juce::AudioProcessor&, const juce::File&);
+std::unique_ptr<juce::AudioPluginInstance> createDualAmp (const juce::PluginDescription&);
 } // namespace sf::effects

@@ -86,6 +86,10 @@ A **sidechain** is one more connection in the graph, ending at a plugin's second
 
 **Effects** share `Mixer/EffectBase.h`. Equalisers use filters whose response is fitted to the analogue one, so they need no oversampling and add no latency. Stages that distort run at four or eight times the sample rate. The guitar amp and pedals (`Source/Guitar`) work the same way: the preamp stages run oversampled, and the tone stack is solved from its component values. The tuner takes its input straight from the audio callback through a lock-free queue and does its analysis on the message thread.
 
+**Captured amps** (`Guitar/NamModel`) wrap NeuralAmpModelerCore, converting the sample rate each way when needed. A new amp is prepared on the message thread and handed over through an atomic pointer; the audio thread fades out, swaps and fades in, and hands the old one back to be deleted.
+
+**581 Amps** (`Source/Amps`) is a second program built from the same effects. `RigProcessor` keeps the chain as a list of the same `PluginSlot`s the studio uses, and swaps whole chains the same way as captured amps.
+
 **Mastering.** The audio thread copies the signal before and after the master's plugins into two lock-free queues; `MasterMonitor` does all measuring on the message thread. A reference song is held in memory as part of the `RenderPlan` and replaces the mix after the meters, so it can't affect a measurement or an export.
 
 **Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing. Every chosen format is written in the same pass. Stems are further passes with other connections closed, each after a silence long enough for reverbs to empty.

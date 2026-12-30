@@ -31,7 +31,7 @@ jobs:
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.sanitizer && 'RelWithDebInfo' || 'Release' }} \
             -DSF_SANITIZER=${{ matrix.sanitizer }} -DSF_WARNINGS_AS_ERRORS=ON
-          cmake --build build --target StudioForgeTests ${{ !matrix.sanitizer && 'StudioForgePro' || '' }}
+          cmake --build build --target StudioForgeTests ${{ !matrix.sanitizer && 'StudioForgePro StudioForgeAmps_Standalone StudioForgeAmps_VST3' || '' }}
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 2700
         env:
@@ -57,7 +57,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory portable | Out-Null
-          Copy-Item "build/StudioForgePro_artefacts/${{ matrix.config }}/581.exe", LICENSES.md portable
+          Copy-Item "build/StudioForgePro_artefacts/${{ matrix.config }}/581.exe", LICENSES.md, "build/StudioForgeAmps_artefacts/${{ matrix.config }}/Standalone/581 Amps.exe" portable
+          Copy-Item -Recurse "build/StudioForgeAmps_artefacts/${{ matrix.config }}/VST3/581 Amps.vst3" portable
           Compress-Archive portable/* "581-Windows-${{ matrix.config }}-Portable.zip"
       - name: Package installer
         if: matrix.config == 'Release'
@@ -79,6 +80,8 @@ jobs:
           Check 'installer finished' ($p.ExitCode -eq 0)
           $exe = "$env:ProgramFiles\581\581.exe"
           Check 'app installed' (Test-Path $exe)
+          $amps = "$env:ProgramFiles\581\581 Amps.exe"
+          Check '581 Amps installed' ((Test-Path $amps) -and (Test-Path "$env:CommonProgramFiles\VST3\581 Amps.vst3\Contents\x86_64-win\581 Amps.vst3"))
           Check 'shortcuts made' ((Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\581\581.lnk") -and (Test-Path "$env:PUBLIC\Desktop\581.lnk"))
           Check 'sessions open with 581' ((Get-ItemProperty 'HKLM:\Software\Classes\StudioForgePro.Session\shell\open\command').'(default)' -like '*581.exe*')
           $app = Start-Process $exe -PassThru
@@ -90,6 +93,12 @@ jobs:
           [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
           $shot.Save("$PWD\opened.png")
           Stop-Process $app -Force
+          $app = Start-Process $amps -PassThru
+          Start-Sleep 12
+          Check '581 Amps opens and stays open' (-not $app.HasExited)
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD\opened-amps.png")
+          Stop-Process $app -Force
           Start-Sleep 2
           # Installing again over the top must work too, as it does for an update
           Check 'updates in place' ((Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru).ExitCode -eq 0)
@@ -100,7 +109,7 @@ jobs:
         if: always() && matrix.config == 'Release'
         with:
           name: opened-windows
-          path: opened.png
+          path: opened*.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:

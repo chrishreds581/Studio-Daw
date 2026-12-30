@@ -74,6 +74,8 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     /** Something to show under the knobs, at the height it comes with. May be null. */
     virtual std::unique_ptr<juce::Component> createDisplay()   { return {}; }
+    /** Whether that belongs above the knobs instead. */
+    virtual bool showsDisplayFirst() const                     { return false; }
     void moveTo (int index, float value) { setPlain (index, value); }
     int getNumPrograms() override                              { return juce::jmax (1, (int) presets.size()); }
     int getCurrentProgram() override                           { return program; }
@@ -254,9 +256,10 @@ public:
     {
         presets.setBounds (getWidth() - 194, 12, 180, 24);
         if (display != nullptr)
-            display->setBounds (getLocalBounds().removeFromBottom (display->getHeight() + 10).reduced (12, 0).withTrimmedBottom (10));
+            display->setBounds (instrument.showsDisplayFirst() ? getLocalBounds().withTrimmedTop (48).removeFromTop (display->getHeight()).reduced (12, 0)
+                                                               : getLocalBounds().removeFromBottom (display->getHeight() + 10).reduced (12, 0).withTrimmedBottom (10));
         boxes.clear();
-        int x = 0, y = 48;
+        int x = 0, y = 48 + (display != nullptr && instrument.showsDisplayFirst() ? display->getHeight() + 6 : 0);
         size_t control = 0;
         for (auto& [name, count] : groups)
         {

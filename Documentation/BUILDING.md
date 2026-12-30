@@ -1,6 +1,6 @@
 # Building and installing
 
-CMake downloads JUCE, the LAME MP3 encoder, and the Signalsmith Stretch and Linear libraries at pinned commits during the first configure. To build offline, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE -DFETCHCONTENT_SOURCE_DIR_LAME=/path/to/lame -DFETCHCONTENT_SOURCE_DIR_STRETCH=/path/to/stretch -DFETCHCONTENT_SOURCE_DIR_STRETCH_LINEAR=/path/to/linear`.
+CMake downloads JUCE, the LAME MP3 encoder, the Signalsmith Stretch and Linear libraries, Neural Amp Modeler's engine and Eigen at pinned commits during the first configure. To build offline, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE -DFETCHCONTENT_SOURCE_DIR_LAME=/path/to/lame -DFETCHCONTENT_SOURCE_DIR_STRETCH=/path/to/stretch -DFETCHCONTENT_SOURCE_DIR_STRETCH_LINEAR=/path/to/linear -DFETCHCONTENT_SOURCE_DIR_NAMCORE=/path/to/NeuralAmpModelerCore -DFETCHCONTENT_SOURCE_DIR_EIGEN=/path/to/eigen`.
 
 ## macOS
 
@@ -21,7 +21,7 @@ Needs Visual Studio 2022 with the C++ workload, and CMake.
 cmake -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.11.0 Installers\Windows\StudioForgePro.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=0.12.0 Installers\Windows\StudioForgePro.iss
 ```
 
 The last line builds the installer and needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The `.exe` also runs on its own.

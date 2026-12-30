@@ -912,7 +912,7 @@ void MainComponent::showTuner()
         explicit Window (MainComponent& m) : DocumentWindow ("Tuner", colours::panel, closeButton), main (m)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new TunerPanel (m.engine, m.settings), true);
+            setContentOwned (new TunerPanel (m.engine.tuner, [&e = m.engine] { return e.getSampleRate(); }, m.settings), true);
             centreAroundComponent (&m, getWidth(), getHeight());
             setAlwaysOnTop (true);
         }
