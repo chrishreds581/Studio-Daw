@@ -4,6 +4,7 @@
 #include "../PluginHost/PluginSlot.h"
 #include "../MIDI/MidiEngine.h"
 #include "../Mixer/Route.h"
+#include "../Mastering/Reference.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 
@@ -35,6 +36,27 @@ struct TunerTap
 private:
     juce::AbstractFifo fifo { 65536 };
     std::vector<float> buffer = std::vector<float> (65536), fresh;
+};
+
+/** Copies a stereo signal to the message thread for metering. Drops audio rather than ever waiting. */
+struct StereoTap
+{
+    void push (const float* l, const float* r, int n) noexcept          // audio thread
+    {
+        int i = 0;
+        fifo.write (juce::jmin (n, fifo.getFreeSpace())).forEach ([&] (int at) { buffer[0][(size_t) at] = l[i]; buffer[1][(size_t) at] = r[i]; ++i; });
+    }
+    void read (std::vector<float>& l, std::vector<float>& r)            // message thread; everything since last time
+    {
+        l.clear();
+        r.clear();
+        fifo.read (fifo.getNumReady()).forEach ([&] (int at) { l.push_back (buffer[0][(size_t) at]); r.push_back (buffer[1][(size_t) at]); });
+    }
+
+private:
+    static constexpr int size = 1 << 17;
+    juce::AbstractFifo fifo { size };
+    std::vector<float> buffer[2] { std::vector<float> (size), std::vector<float> (size) };
 };
 
 /** The real-time engine: transport, disk streaming, recording capture, monitoring and mixdown.
@@ -115,6 +137,16 @@ public:
     PeakMeter masterMeter;
 
     TunerTap tuner;
+    StereoTap masterInput, masterOutput;           // before and after the master's plugins
+
+    /** Plays a finished song instead of the mix, at the same place, while referenceOn is set. Used from the next
+        setTracks(). It is never exported. */
+    void setReference (std::shared_ptr<const ReferenceTrack> r) { reference = std::move (r); }
+    std::atomic<bool> referenceOn { false };
+    std::atomic<float> referenceGain { 1.0f };
+    std::atomic<juce::int64> referenceOffset { 0 };    // added to the song position
+    /** Level of the mix; for hearing a louder and a quieter version equally loud. */
+    std::atomic<float> compareGain { 1.0f };
 
     /** Tells plugins where the transport is. */
     juce::AudioPlayHead& getPlayHead() noexcept    { return playHead; }
@@ -140,7 +172,7 @@ public:
     void audioDeviceStopped() override;
 
 private:
-    struct RenderPlan { std::vector<PlanEntry> entries; PlanEntry master; std::shared_ptr<MidiTake> midiTake; };
+    struct RenderPlan { std::vector<PlanEntry> entries; PlanEntry master; std::shared_ptr<MidiTake> midiTake; std::shared_ptr<const ReferenceTrack> reference; };
 
     struct Command
     {
@@ -169,6 +201,7 @@ private:
     void send (PlanEntry&, const Route&, const float* left, const float* right, int n, bool muted, bool playing) noexcept;
     juce::int64 timelineAt (juce::int64 stream, bool playing) const noexcept { return playing ? activeLoop.map (juce::jmax (stream, startPos)) : position.load (std::memory_order_relaxed); }
     void addClicks (int n) noexcept;
+    void playReference (bool playing, int n) noexcept;
     void collectLiveMidi (int n) noexcept;
     void playInstrument (PlanEntry&, juce::int64 readPos, bool playing, int n) noexcept;
     void finishTakes() noexcept;
@@ -198,6 +231,7 @@ private:
     juce::MidiBuffer liveMidi, trackMidi;
     double callbackTime = 0.0;
     juce::SmoothedValue<float> masterSmoothed;
+    float referenceMix = 0.0f, referenceLevel = 1.0f, compareLevel = 1.0f;
     PlayHead playHead;
 
     // Published
@@ -214,6 +248,7 @@ private:
 
     juce::uint32 lastGeneration = 0;             // message thread only
     int leadIn = 0;                              // message thread only
+    std::shared_ptr<const ReferenceTrack> reference;   // message thread only
     Loop loop;                                   // message thread only
     std::unique_ptr<DiskThread> disk;
 

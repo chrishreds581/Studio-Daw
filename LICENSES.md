@@ -5,6 +5,7 @@
 | [JUCE](https://github.com/juce-framework/JUCE) | 9.0.7 | AGPLv3 **or** commercial JUCE licence | Application framework, audio devices, file formats |
 | ASIO SDK headers (bundled with JUCE) | 2.3 | GPLv3 **or** Steinberg ASIO licence | ASIO on Windows |
 | VST3 SDK (bundled with JUCE) | 3.8 | MIT | Loading VST3 plugins |
+| [LAME](https://lame.sourceforge.io) | 3.99.5 | LGPL 2 or later | MP3 export |
 
 JUCE bundles further third-party code, listed in its `JUCE.spdx.json`.
 
@@ -16,6 +17,8 @@ To distribute it as closed-source software you need both:
 
 1. a commercial JUCE licence, and
 2. a signed Steinberg ASIO licence, or builds made with `-DSF_ENABLE_ASIO=OFF`.
+
+LAME is linked into the app. If you distribute 581 closed-source, the LGPL also requires you to let people relink it with their own version of LAME, or to leave MP3 export out.
 
 This is a summary, not legal advice. The owner of this repository still needs to choose which route applies and add a `LICENSE` file for 581's own code.
 

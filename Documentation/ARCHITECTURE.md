@@ -61,7 +61,9 @@ Solo works on connections, not channels: a path is open if it carries something 
 
 **Effects** share `Mixer/EffectBase.h`. Equalisers use filters whose response is fitted to the analogue one, so they need no oversampling and add no latency. Stages that distort run at four or eight times the sample rate. The tuner takes its input straight from the audio callback through a lock-free queue and does its analysis on the message thread.
 
-**Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing.
+**Mastering.** The audio thread copies the signal before and after the master's plugins into two lock-free queues; `MasterMonitor` does all measuring on the message thread. A reference song is held in memory as part of the `RenderPlan` and replaces the mix after the meters, so it can't affect a measurement or an export.
+
+**Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing. Every chosen format is written in the same pass. Stems are further passes with other connections closed, each after a silence long enough for reverbs to empty.
 
 ## Plugins
 

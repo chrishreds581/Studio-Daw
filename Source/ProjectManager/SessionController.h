@@ -2,7 +2,7 @@
 #include "Session.h"
 #include "../AudioEngine/AudioEngine.h"
 #include "../Mixer/LiveMix.h"
-#include "../AudioEngine/OfflineRenderer.h"
+#include "../Export/AudioExport.h"
 #include "../PluginHost/PluginHost.h"
 #include "../AudioEditing/AudioImport.h"
 #include "../AudioEditing/ClipEditing.h"
@@ -123,7 +123,26 @@ public:
 
     using ExportJob = std::function<juce::Result (const std::function<bool (double)>& progress)>;
     /** Snapshots the session; the returned job can then run on any thread, but must be deleted on this one. */
+    struct ExportRequest
+    {
+        juce::File folder;
+        juce::String name;                       // of the files, without an extension
+        std::vector<ExportFormat> formats;       // each file is written in all of these at once
+        bool mix = true;
+        enum class Stems { none, tracks, groups } stems = Stems::none;     // groups: whatever feeds the master directly
+        bool stemsThroughMaster = false;
+    };
+    ExportJob makeExportJob (const ExportRequest&, std::shared_ptr<std::vector<ExportReport>> = nullptr);
+    /** Just the mix, as a WAV file. */
     ExportJob makeExportJob (const juce::File&, int bitDepth);
+
+    // Mastering --------------------------------------------------------------
+    /** Remembers the file in the session; an empty one removes it. */
+    void setReferenceFile (const juce::String& file, const juce::String& name);
+    void setReference (std::shared_ptr<const ReferenceTrack>);
+    /** Hear the mix without the master's plugins. Not saved, and exports ignore it. */
+    void setMasterBypassed (bool);
+    bool isMasterBypassed() const noexcept       { return masterBypassed; }
 
 private:
     struct ActiveTake { juce::String trackId; std::shared_ptr<RecordingTake> take; int latency; };
@@ -177,7 +196,7 @@ private:
     std::vector<Step> undoSteps, redoSteps;
     std::map<juce::String, std::shared_ptr<juce::AudioFormatReader>> readers;     // used for playback by the disk thread only
     juce::String previewTrack;
-    bool dirty = false;
+    bool dirty = false, masterBypassed = false;
     int recoveredTakes = 0;
     juce::StringArray missingFiles;
     juce::String warning;

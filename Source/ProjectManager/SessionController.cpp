@@ -98,6 +98,9 @@ juce::Result SessionController::saveCopyTo (const juce::File& newFile)
                     return juce::Result::fail ("Can't copy " + c.file);
             }
 
+        if (data.referenceFile.isNotEmpty())
+            getAudioFolder().getChildFile (data.referenceFile).copyFileTo (target.getChildFile (data.referenceFile));
+
         file = newFile;
         readers.clear();
         rebuildEngine();
@@ -1072,7 +1075,37 @@ bool SessionController::poll()
     return true;
 }
 
+void SessionController::setReferenceFile (const juce::String& f, const juce::String& name)
+{
+    data.referenceFile = f;
+    data.referenceName = name;
+    changed();
+}
+
+void SessionController::setReference (std::shared_ptr<const ReferenceTrack> r)
+{
+    engine.setReference (std::move (r));
+    rebuildEngine();
+}
+
+void SessionController::setMasterBypassed (bool b)
+{
+    masterBypassed = b;
+    for (int i = 0; i < (int) data.master.inserts.size(); ++i)
+        if (const auto slot = getSlot (data.master.id, i))
+            slot->bypassed.store (b || data.master.inserts[(size_t) i].bypassed);
+}
+
 SessionController::ExportJob SessionController::makeExportJob (const juce::File& dest, int bitDepth)
+{
+    ExportRequest r;
+    r.folder = dest.getParentDirectory();
+    r.name = dest.getFileNameWithoutExtension();
+    r.formats = { { ExportFormat::Type::wav, bitDepth } };
+    return makeExportJob (r);
+}
+
+SessionController::ExportJob SessionController::makeExportJob (const ExportRequest& request, std::shared_ptr<std::vector<ExportReport>> reports)
 {
     /** An engine of its own with its own copy of every plugin, so playback can carry on undisturbed. */
     struct Studio
@@ -1080,6 +1113,10 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
         AudioEngine engine;
         std::map<juce::String, std::shared_ptr<PluginSlot>> slots;     // by insert id
         juce::int64 length = 0;
+        SessionData data;
+        LiveMix mix;
+        LiveMix::Runtimes runtimes;
+        double tail = 0.0;
     };
     auto studio = std::make_shared<Studio>();
     const auto rate = data.sampleRate;
@@ -1104,7 +1141,7 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
         studio->slots[i.id] = std::move (slot);
     };
 
-    LiveMix::Runtimes own;
+    auto& own = studio->runtimes;
     for (auto* t : channels())
     {
         own[t->id] = std::make_shared<TrackRuntime> (rate);
@@ -1128,14 +1165,14 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
         return it != studio->slots.end() ? it->second : nullptr;
     };
 
-    LiveMix mix;
-    auto plan = mix.build (data, rate, own, { [&] (auto& t, int i) { return find (t.inserts[(size_t) i]); }, [&] (auto& t) { return find (t.instrument); }, nullptr });
-    mix.applyLevels (data, own, {});
-    for (auto& [id, r] : own)
+    studio->data = data;
+    auto plan = studio->mix.build (data, rate, own, { [&] (auto& t, int i) { return find (t.inserts[(size_t) i]); }, [&] (auto& t) { return find (t.instrument); }, nullptr });
+    studio->mix.applyLevels (data, own, {});
+    for (auto& t : studio->data.tracks)             // nothing live belongs in an export
     {
-        r->monitor.store (false);
-        r->playsKeys.store (false);
+        t.monitor = t.arm = false;
     }
+    studio->mix.applyLevels (studio->data, own, {});
     own[data.master.id]->stereo.store (true);
 
     auto& e = studio->engine;
@@ -1145,10 +1182,64 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
     e.prepareOffline (rate);
     const auto length = data.getLength();
     studio->length = length > 0 ? length + (juce::int64) (tail * rate) : 0;
+    studio->tail = tail;
 
-    return [studio, dest, bitDepth] (const std::function<bool (double)>& progress)
+    return [studio, request, reports] (const std::function<bool (double)>& progress)
     {
-        return renderToWav (studio->engine, studio->length, bitDepth, dest, progress);
+        struct Pass { juce::String title; juce::File base; int solo; };          // solo is a track, or -1 for the whole mix
+        std::vector<Pass> passes;
+        const auto& tracks = studio->data.tracks;
+        if (request.mix)
+            passes.push_back ({ request.name, request.folder.getChildFile (request.name), -1 });
+        if (request.stems != ExportRequest::Stems::none)
+        {
+            const auto folder = request.folder.getChildFile (request.name + " Stems");
+            int number = 0;
+            for (int i = 0; i < (int) tracks.size(); ++i)
+            {
+                const auto& t = tracks[(size_t) i];
+                const bool wanted = request.stems == ExportRequest::Stems::tracks ? ! t.isBus : t.output.isEmpty();
+                if (t.isVca || t.mute || ! wanted)
+                    continue;
+                auto name = juce::File::createLegalFileName (t.name).trim();
+                if (name.isEmpty()) name = "Track";
+                passes.push_back ({ t.name, folder.getChildFile (juce::String (++number).paddedLeft ('0', 2) + " " + name), i });
+            }
+        }
+
+        for (size_t p = 0; p < passes.size(); ++p)
+        {
+            const auto& pass = passes[p];
+            if (pass.solo >= 0)
+            {
+                auto d = studio->data;
+                // A track's stem takes its effects with it. A group's leaves them to the effect bus, which has its own.
+                const bool groups = request.stems == ExportRequest::Stems::groups;
+                for (int i = 0; i < (int) d.tracks.size(); ++i) d.tracks[(size_t) i].solo = ! groups && i == pass.solo;
+                studio->mix.applyLevels (d, studio->runtimes, {}, groups ? pass.solo : -1);
+                for (auto& i : d.master.inserts)
+                    if (const auto it = studio->slots.find (i.id); it != studio->slots.end())
+                        it->second->bypassed.store (i.bypassed || ! request.stemsThroughMaster);
+            }
+            settle (studio->engine, p == 0 ? 0.05 : studio->tail + 0.5);
+
+            std::vector<std::pair<juce::File, ExportFormat>> targets;
+            for (auto& f : request.formats)
+            {
+                // Two versions with the same extension need telling apart.
+                const bool alone = std::count_if (request.formats.begin(), request.formats.end(), [&] (auto& o) { return o.type == f.type; }) == 1;
+                const auto name = pass.base.getFileName() + (alone ? juce::String() : " " + juce::String (f.quality) + (f.type == ExportFormat::Type::mp3 ? "k" : "-bit"));
+                targets.push_back ({ pass.base.getSiblingFile (name + f.getExtension()), f });
+            }
+            ExportReport report;
+            const auto r = renderToFiles (studio->engine, studio->length, targets, pass.title, &report,
+                                          progress == nullptr ? progress : [&] (double x) { return progress (((double) p + x) / (double) passes.size()); });
+            if (r.failed())
+                return r;
+            if (reports != nullptr)
+                reports->push_back (report);
+        }
+        return passes.empty() ? juce::Result::fail ("There is nothing to export.") : juce::Result::ok();
     };
 }
 

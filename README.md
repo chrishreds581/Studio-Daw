@@ -4,7 +4,7 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching, guitar amp simulator or mastering tools yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching or guitar amp simulator yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
@@ -33,7 +33,10 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
 - Recovery when an interface is unplugged, and recovery of takes after a crash
-- Sessions that save, reopen and copy with their audio; mix export to WAV
+- A **Master** page (F4): loudness in LUFS, true peak, spectrum, stereo picture, and a finished song to compare with at matched loudness
+- 581 Multiband, Imager and Maximizer for the master
+- Sessions that save, reopen and copy with their audio
+- Export to WAV, AIFF, FLAC and MP3, several at once, as a whole song or as stems
 
 ![Writing drums in the note editor](Documentation/Images/notes.png)
 
@@ -79,6 +82,15 @@ To automate a fader, press **W** on the channel, press play and move it. Press *
 
 ![Automation on a track](Documentation/Images/automation.png)
 
+## Master and export
+
+1. Open the **Master** page (F4) and click **Add mastering chain**. You get an EQ, bus compressor, multiband, imager and maximizer, ready to adjust.
+2. Click **Load a song** and pick a finished song you like. While playing, switch between **Before**, **After** and **Reference**. With **Match loudness** on, all three play equally loud.
+3. Play the whole song. Turn up **Loudness** in the maximizer until the big number is where you want it.
+4. Click **Export**, tick the formats you want, and choose stems too if someone else is mixing.
+
+![The Master page](Documentation/Images/master.png)
+
 ## Bass and tuning
 
 Click **Tuner** (or press T) and play: it listens to your input directly, so nothing needs arming. Pick a tuning to see each string's target.
@@ -108,7 +120,7 @@ To play it live instead, press **R** on the track and use a MIDI keyboard or pad
 | Ctrl/Cmd + X, C, V, A | Cut, copy, paste, select all |
 | Left, Right | Nudge clips by the snap step |
 | Ctrl/Cmd + Up, Down | Clip gain |
-| F2, F3 | Arrange, Mix |
+| F2, F3, F4 | Arrange, Mix, Master |
 | Alt while dragging | Ignore snap |
 | Ctrl/Cmd + wheel | Zoom |
 

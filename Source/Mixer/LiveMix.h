@@ -22,8 +22,9 @@ public:
     struct Plan { std::vector<AudioEngine::PlanEntry> entries; AudioEngine::PlanEntry master; };
 
     Plan build (const SessionData&, double sampleRate, const Runtimes&, const Sources&);
-    /** Levels, pans, mutes, solos, VCAs and send levels: everything that needs no new plan. */
-    void applyLevels (const SessionData&, const Runtimes&, const juce::String& previewTrack);
+    /** Levels, pans, mutes, solos, VCAs and send levels: everything that needs no new plan.
+        `onlyIntoMaster` is for stems: the one track or bus whose output reaches the master. */
+    void applyLevels (const SessionData&, const Runtimes&, const juce::String& previewTrack, int onlyIntoMaster = -1);
     /** Lets a hand on a send override its automation. */
     void touchSend (const juce::String& track, const juce::String& bus, bool);
 

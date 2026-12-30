@@ -771,7 +771,7 @@ int main (int argc, char** argv)
         void logMessage (const juce::String& m) override { std::cout << m << std::endl; }
     } runner;
     runner.setAssertOnFailure (false);
-    const auto only = juce::SystemStats::getEnvironmentVariable ("SF_TEST_CATEGORY", {});     // Engine, Recovery, Plugins, Editing, Instruments or Mixer
+    const auto only = juce::SystemStats::getEnvironmentVariable ("SF_TEST_CATEGORY", {});     // Engine, Recovery, Plugins, Editing, Instruments, Mixer or Mastering
     const auto seed = args.isEmpty() ? (juce::int64) 0x5f0e : args[0].getLargeIntValue();
     only.isEmpty() ? runner.runAllTests (seed) : runner.runTestsInCategory (only, seed);
 

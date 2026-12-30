@@ -141,6 +141,7 @@ void AudioEngine::setTracks (std::vector<PlanEntry> entries, PlanEntry master, s
     next->entries = entries;
     next->master = std::move (master);
     next->midiTake = std::move (midiTake);
+    next->reference = reference;
     disk->setEntries (std::move (entries));
     delete pendingPlan.exchange (next.release(), std::memory_order_acq_rel);
 
@@ -377,6 +378,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     const int numCommands = commandFifo.getNumReady();
     swapPlan();
     handleCommands (numCommands);
+
+    // Make room for the new position even if this callback has no frames, as when an export is waiting to start.
+    if (state.load (std::memory_order_relaxed) == State::preroll && plan != nullptr)
+        for (auto& e : plan->entries)
+            if (! e.isBus)
+                e.track->playback.discardStale (generation);
 
     if (state.load (std::memory_order_relaxed) == State::preroll
         && disk->primedGeneration.load (std::memory_order_acquire) == generation)
@@ -637,6 +644,34 @@ void AudioEngine::send (PlanEntry& from, const Route& r, const float* left, cons
     }
 }
 
+void AudioEngine::playReference (bool playing, int n) noexcept
+{
+    const auto* song = plan != nullptr ? plan->reference.get() : nullptr;
+    const bool on = song != nullptr && referenceOn.load (std::memory_order_relaxed) && juce::approximatelyEqual (song->rate, sampleRate.load (std::memory_order_relaxed));
+    const float compare = compareGain.load (std::memory_order_relaxed), level = referenceGain.load (std::memory_order_relaxed);
+    if (! on && referenceMix <= 0.0f && juce::exactlyEqual (compareLevel, compare) && juce::exactlyEqual (compare, 1.0f))
+        return;
+
+    const float step = 1.0f / (0.015f * (float) juce::jmax (1.0, sampleRate.load (std::memory_order_relaxed)));
+    const auto offset = referenceOffset.load (std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i)
+    {
+        compareLevel = std::abs (compare - compareLevel) < 1.0e-4f ? compare : compareLevel + (compare - compareLevel) * step;
+        referenceLevel = std::abs (level - referenceLevel) < 1.0e-4f ? level : referenceLevel + (level - referenceLevel) * step;
+        referenceMix = on ? juce::jmin (1.0f, referenceMix + step) : juce::jmax (0.0f, referenceMix - step);
+        float l = 0.0f, r = 0.0f;
+        if (song != nullptr && playing && playPos + i >= startPos && referenceMix > 0.0f)
+        {
+            const auto length = (juce::int64) song->audio.getNumSamples();
+            const auto at = (int) (((timelineAt (playPos + i, true) + offset) % length + length) % length);
+            l = song->audio.getReadPointer (0)[at] * referenceLevel;
+            r = song->audio.getReadPointer (1)[at] * referenceLevel;
+        }
+        mixL[i] = mixL[i] * compareLevel * (1.0f - referenceMix) + l * referenceMix;
+        mixR[i] = mixR[i] * compareLevel * (1.0f - referenceMix) + r * referenceMix;
+    }
+}
+
 void AudioEngine::processSlice (const float* const* in, int numIn, float* const* out, int numOut,
                                 int offset, int n) noexcept
 {
@@ -798,6 +833,7 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
     {
         auto& m = plan->master;
         applyParameters (m, playing);
+        masterInput.push (mixL, mixR, n);
         if (m.inserts != nullptr)
             m.inserts->process (mixL, mixR, n);
         if (m.track != nullptr && m.curves != nullptr && m.curves->movesFader())
@@ -815,6 +851,9 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
         mixL[i] = std::isfinite (l) ? l : 0.0f;       // never send NaN or infinity to the speakers
         mixR[i] = std::isfinite (r) ? r : 0.0f;
     }
+
+    masterOutput.push (mixL, mixR, n);
+    playReference (playing, n);
 
     if (playing)
         addClicks (n);

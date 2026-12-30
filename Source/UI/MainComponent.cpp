@@ -75,7 +75,7 @@ class ExportTask final : public juce::ThreadWithProgressWindow
 {
 public:
     ExportTask (SessionController::ExportJob j, std::function<void (juce::Result)> done)
-        : ThreadWithProgressWindow ("Exporting mix", true, true), job (std::move (j)), onDone (std::move (done)) {}
+        : ThreadWithProgressWindow ("Exporting", true, true), job (std::move (j)), onDone (std::move (done)) {}
 
     void run() override
     {
@@ -112,7 +112,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     button (openButton,     "Open a session", [this] { showOpenDialog(); });
     button (saveButton,     "Save (Ctrl/Cmd+S)", [this] { save(); });
     button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
-    button (exportButton,   "Export the mix as a WAV file", [this] { exportMix(); });
+    button (exportButton,   "Export the song or its stems as WAV, AIFF, FLAC or MP3", [this] { exportMix(); });
     button (audioButton,    "Choose the audio interface, sample rate and buffer size", [this] { showAudioSettings(); });
     button (pluginsButton,  "Find VST3 plugins and see any that failed", [this] { pluginUi.showScanPanel (this); });
     button (consoleButton,  "Show or hide the console", [this]
@@ -122,10 +122,15 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     });
     consoleButton.setClickingTogglesState (true);
     consoleButton.setToggleState (settings.getBoolValue ("showConsole", true), juce::dontSendNotification);
-    button (arrangeTab, "Tracks and clips (F2)", [this] { setMixView (false); });
-    button (mixTab,     "Full-window mixer (F3)", [this] { setMixView (true); });
+    button (arrangeTab, "Tracks and clips (F2)", [this] { setPage (Page::arrange); });
+    button (mixTab,     "Full-window mixer (F3)", [this] { setPage (Page::mix); });
+    button (masterTab,  "Finish the song: loudness, reference and export (F4)", [this] { setPage (Page::master); });
     arrangeTab.setConnectedEdges (juce::Button::ConnectedOnRight);
-    mixTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    mixTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    masterTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    mastering.onExport = [this] { exportMix(); };
+    mastering.onProblem = [this] (const juce::Result& r) { report (r); };
+    addChildComponent (mastering);
     button (moveButton, "Move the transport to the top or bottom", [this] { moveTransport(); });
     button (addTrackButton, "Add an audio track", [this] { session.addTrack(); });
     button (addInstrumentButton, "Add a virtual instrument", [this] { pluginUi.showInstrumentPicker ({}, addInstrumentButton); });
@@ -253,7 +258,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     else
         session.createNew (makeUntitledFile());
 
-    mixView = settings.getBoolValue ("mixView", false);
+    page = (Page) juce::jlimit (0, 2, settings.getIntValue ("page", 0));
     setSize (1280, 760);
     startTimerHz (30);
 
@@ -409,31 +414,35 @@ void MainComponent::exportMix()
     if (session.isRecording() || ! session.getData().hasAudio())
         return showMessage ("Nothing to export", "Record something first.");
 
-    juce::PopupMenu m;
-    for (int bits : { 16, 24, 32 })
-        m.addItem (juce::String (bits) + (bits == 32 ? "-bit float WAV" : "-bit WAV"), [this, bits]
-        {
-            chooser = std::make_unique<juce::FileChooser> ("Export mix", session.getFile().withFileExtension ("wav"), "*.wav");
-            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this, bits] (const auto& c)
-            {
-                if (c.getResult() != juce::File())
-                    startExport (c.getResult().withFileExtension ("wav"), bits);
-            });
-        });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportButton));
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new ExportPanel (session, settings, [this] (const SessionController::ExportRequest& r) { startExport (r); }));
+    o.dialogTitle = "Export";
+    o.dialogBackgroundColour = colours::panel;
+    o.componentToCentreAround = this;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
 }
 
-void MainComponent::startExport (const juce::File& dest, int bits)
+void MainComponent::startExport (const SessionController::ExportRequest& request)
 {
     const juce::Component::SafePointer<MainComponent> safe (this);
-    auto* task = new ExportTask (session.makeExportJob (dest, bits), [safe, dest] (juce::Result r)
+    const auto reports = std::make_shared<std::vector<ExportReport>>();
+    auto* task = new ExportTask (session.makeExportJob (request, reports), [safe, reports, request] (juce::Result r)
     {
         if (safe == nullptr)
             return;
         if (r.failed())
-            safe->report (r);
-        else
-            safe->showMessage ("Export finished", dest.getFullPathName());
+            return safe->report (r);
+        juce::String text = "Saved in " + request.folder.getFullPathName();
+        if (request.mix && ! reports->empty())
+        {
+            const auto& m = reports->front();
+            text << "\n\nLoudness " << juce::String (m.loudness, 1) << " LUFS, true peak " << juce::String (m.truePeak, 1) << " dBTP, range " << juce::String (m.range, 1) << " LU.";
+            if (m.truePeak > 0.0f)
+                text << "\n\nThe song goes over full scale, so it will distort. Put 581 Maximizer last on the master.";
+        }
+        safe->showMessage ("Export finished", text);
     });
     task->launchThread();       // deletes itself when it finishes
 }
@@ -513,7 +522,7 @@ void MainComponent::openNotes (const juce::String& id)
         grabKeyboardFocus();
         return;
     }
-    mixView = false;
+    setPage (Page::arrange);
     pianoRoll.setVisible (true);
     resized();
     pianoRoll.open (id);
@@ -607,7 +616,7 @@ void MainComponent::filesDropped (const juce::StringArray& names, int x, int y)
     juce::String track;
     juce::int64 position = engine.getPosition();
     const auto inRows = rowHolder.getLocalPoint (this, juce::Point<int> (x, y));
-    if (! mixView && viewport.getBounds().contains (x, y) && inRows.x >= TrackRow::headerWidth)
+    if (page == Page::arrange && viewport.getBounds().contains (x, y) && inRows.x >= TrackRow::headerWidth)
     {
         const auto grid = session.getGrid();
         position = grid.snap ((juce::int64) (juce::jmax (0.0, view.toSeconds ((float) (inRows.x - TrackRow::headerWidth))) * grid.rate));
@@ -712,8 +721,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
     using K = juce::KeyPress;
     if (k == K (K::spaceKey))                                    { togglePlay(); return true; }
-    if (k == K (K::F2Key))                                       { setMixView (false); return true; }
-    if (k == K (K::F3Key))                                       { setMixView (true); return true; }
+    if (k == K (K::F2Key))                                       { setPage (Page::arrange); return true; }
+    if (k == K (K::F3Key))                                       { setPage (Page::mix); return true; }
+    if (k == K (K::F4Key))                                       { setPage (Page::master); return true; }
     if (k == K (K::returnKey))                                   { seek (0); return true; }
     if (k == K ('r'))                                            { toggleRecord(); return true; }
     if (k == K ('s', juce::ModifierKeys::commandModifier, 0))    { save(); return true; }
@@ -723,7 +733,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == K ('t'))                                            { showTuner(); return true; }
     if (k == K ('l'))                                            { toggleLoop(); return true; }
     if (k == K ('c'))                                            { session.setMetronome (! session.getData().metronome); return true; }
-    if (! mixView && editor.keyPressed (k, engine.getPosition())) return true;
+    if (page == Page::arrange && editor.keyPressed (k, engine.getPosition())) return true;
 
     return false;
 }
@@ -768,10 +778,13 @@ void MainComponent::viewChanged()
     rowHolder.repaint();
 }
 
-void MainComponent::setMixView (bool mix)
+void MainComponent::setPage (Page p)
 {
-    mixView = mix;
-    settings.setValue ("mixView", mix);
+    if (p != Page::master)
+        mastering.stopComparing();
+    page = p;
+    settings.setValue ("page", (int) p);
+    mastering.refresh();
     resized();
     repaint();
 }
@@ -819,6 +832,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
             snapBox.setSelectedId (i + 1, juce::dontSendNotification);
 
     refreshRows();
+    mastering.refresh();
     pianoRoll.refresh();
     viewChanged();
 }
@@ -838,7 +852,7 @@ void MainComponent::refreshRows()
         r->refresh (inputNames, session.isRecording());
     console.refresh (inputNames, session.isRecording());
 
-    emptyLabel.setVisible (rows.empty() && ! mixView);
+    emptyLabel.setVisible (rows.empty() && page == Page::arrange);
 }
 
 void MainComponent::rebuildRows()
@@ -919,6 +933,9 @@ void MainComponent::timerCallback()
     console.showLevels (levels, masterLevels);
     if (console.isVisible())
         console.followAutomation();
+    monitor.update (engine);
+    if (page == Page::master)
+        mastering.tick (masterLevels);
 
     if (ticks % 60 == 0)
         enableNewMidiInputs();
@@ -947,7 +964,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.fillAll (colours::background);
     g.setColour (colours::panel);
     g.fillRect (0, 0, getWidth(), toolbarHeight - 2);
-    if (! mixView)
+    if (page == Page::arrange)
         g.fillRect (0, ruler.getY(), TrackRow::headerWidth, 28);
     g.setColour (colours::panelLight);
     g.fillRect (transportArea);
@@ -971,23 +988,29 @@ void MainComponent::resized()
     consoleButton.setBounds (top.removeFromRight (76));
     top.removeFromLeft (14);
     arrangeTab.setBounds (top.removeFromLeft (70));
-    mixTab.setBounds (top.removeFromLeft (60));
-    arrangeTab.setToggleState (! mixView, juce::dontSendNotification);
-    mixTab.setToggleState (mixView, juce::dontSendNotification);
+    mixTab.setBounds (top.removeFromLeft (48));
+    masterTab.setBounds (top.removeFromLeft (62));
+    arrangeTab.setToggleState (page == Page::arrange, juce::dontSendNotification);
+    mixTab.setToggleState (page == Page::mix, juce::dontSendNotification);
+    masterTab.setToggleState (page == Page::master, juce::dontSendNotification);
+    addTrackButton.setVisible (page != Page::master);
+    addInstrumentButton.setVisible (page != Page::master);
+    addBusButton.setVisible (page != Page::master);
+    mastering.setVisible (page == Page::master);
     top.removeFromLeft (14);
     for (auto* b : { &undoButton, &redoButton, &importButton, &keysButton, &tunerButton })
     {
         b->setBounds (top.removeFromLeft (52));
         top.removeFromLeft (2);
     }
-    if (mixView)
+    if (page == Page::mix)
     {
         top.removeFromLeft (8);
         addTrackButton.setBounds (top.removeFromLeft (64));
         top.removeFromLeft (2);
         addInstrumentButton.setBounds (top.removeFromLeft (92));
     }
-    top.removeFromLeft (mixView ? 2 : 8);
+    top.removeFromLeft (page == Page::mix ? 2 : 8);
     addBusButton.setBounds (top.removeFromLeft (54));
     titleLabel.setBounds (top);
 
@@ -1023,18 +1046,19 @@ void MainComponent::resized()
     controls.removeFromLeft (6);
     masterMeter.setBounds (controls.withSizeKeepingCentre (controls.getWidth(), 14));
 
-    consoleButton.setVisible (! mixView);          // the Mix tab always shows it
-    console.setVisible (mixView || consoleButton.getToggleState());
-    console.setLarge (mixView);
+    consoleButton.setVisible (page == Page::arrange);          // the Mix page always shows it
+    console.setVisible (page == Page::mix || (page == Page::arrange && consoleButton.getToggleState()));
+    console.setLarge (page == Page::mix);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &viewport, &ruler, &scroll, &zoomIn, &zoomOut, &snapBox })
-        c->setVisible (! mixView);
+        c->setVisible (page == Page::arrange);
 
-    emptyLabel.setVisible (rows.empty() && ! mixView);
+    emptyLabel.setVisible (rows.empty() && page == Page::arrange);
 
-    if (mixView)
+    if (page != Page::arrange)
     {
         pianoRoll.setVisible (false);
-        console.setBounds (r);
+        if (page == Page::mix) console.setBounds (r);
+        else                   mastering.setBounds (r);
         return;
     }
 

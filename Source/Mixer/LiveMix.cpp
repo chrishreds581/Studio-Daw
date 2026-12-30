@@ -111,7 +111,7 @@ LiveMix::Plan LiveMix::build (const SessionData& d, double rate, const Runtimes&
     return plan;
 }
 
-void LiveMix::applyLevels (const SessionData& d, const Runtimes& runtimes, const juce::String& preview)
+void LiveMix::applyLevels (const SessionData& d, const Runtimes& runtimes, const juce::String& preview, int onlyIntoMaster)
 {
     for (auto& t : d.tracks)
         if (const auto it = runtimes.find (t.id); it != runtimes.end())
@@ -137,7 +137,7 @@ void LiveMix::applyLevels (const SessionData& d, const Runtimes& runtimes, const
         if (const auto it = edges.find (key (t, g.send)); it != edges.end())
         {
             const auto* send = g.send >= 0 ? &t.sends[(size_t) g.send] : nullptr;
-            it->second->open.store (g.open && (send == nullptr || send->on));
+            it->second->open.store (g.open && (send == nullptr || send->on) && (onlyIntoMaster < 0 || g.to >= 0 || g.from == onlyIntoMaster));
             it->second->preFader.store (send != nullptr && send->preFader);
             it->second->gain.store (send != nullptr ? toGain (send->levelDb) : 1.0f);
         }

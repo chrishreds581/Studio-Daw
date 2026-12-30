@@ -32,6 +32,24 @@ FetchContent_Declare(JUCE
     GIT_TAG ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a)   # 9.0.7
 FetchContent_MakeAvailable(JUCE)
 
+# The MP3 encoder. Only its library is built, with our own short configuration in place of its configure script.
+FetchContent_Declare(LAME
+    GIT_REPOSITORY https://github.com/rbrito/lame.git
+    GIT_TAG af984672a95bb0eedc9f3193604e269c97cca162     # 3.99.5
+    SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(LAME)
+file(GLOB SF_LAME_SOURCES "${lame_SOURCE_DIR}/libmp3lame/*.c")
+add_library(sf_lame STATIC ${SF_LAME_SOURCES})
+target_include_directories(sf_lame PUBLIC "${lame_SOURCE_DIR}/include"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/Export/lame" "${lame_SOURCE_DIR}/libmp3lame" "${lame_SOURCE_DIR}/mpglib")
+target_compile_definitions(sf_lame PRIVATE HAVE_CONFIG_H)
+if(MSVC)
+    target_compile_definitions(sf_lame PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+    target_compile_options(sf_lame PRIVATE /w)
+else()
+    target_compile_options(sf_lame PRIVATE -w)
+endif()
+
 set(SF_DEFINITIONS
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_REPORT_APP_USAGE=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_PLUGINHOST_VST3=1 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_JACK=0
@@ -42,11 +60,15 @@ set(SF_CORE_SOURCES
     Source/AudioEditing/ClipEditing.cpp
     Source/AudioEngine/AudioEngine.cpp
     Source/AudioEngine/DeviceController.cpp
-    Source/AudioEngine/OfflineRenderer.cpp
     Source/AudioEngine/PlaybackStream.cpp
     Source/AudioRecording/RecordingTake.cpp
     Source/Instruments/BuiltInInstruments.cpp
     Source/MIDI/MidiEngine.cpp
+    Source/Mastering/Loudness.cpp
+    Source/Mastering/MasterMonitor.cpp
+    Source/Mastering/MasteringEffects.cpp
+    Source/Mastering/Reference.cpp
+    Source/Export/AudioExport.cpp
     Source/Guitar/BassRig.cpp
     Source/Guitar/PitchDetector.cpp
     Source/Mixer/BuiltInEffects.cpp
@@ -80,8 +102,10 @@ juce_add_gui_app(StudioForgePro
 target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/Themes/StudioLookAndFeel.cpp
     Source/UI/ArrangeEditor.cpp
+    Source/UI/ExportPanel.cpp
     Source/UI/Main.cpp
     Source/UI/MainComponent.cpp
+    Source/UI/MasteringView.cpp
     Source/UI/MixerUi.cpp
     Source/UI/PianoRoll.cpp
     Source/UI/PluginUi.cpp
@@ -91,16 +115,16 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
@@ -133,6 +157,6 @@ endforeach()
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/ExportPanel.cpp Source/UI/MasteringView.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
         Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

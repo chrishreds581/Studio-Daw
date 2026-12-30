@@ -206,6 +206,11 @@ var SessionData::toVar() const
         writeMixer (master, *m);
         o->setProperty ("master", var (m));
     }
+    if (referenceFile.isNotEmpty())
+    {
+        o->setProperty ("referenceFile", referenceFile);
+        o->setProperty ("referenceName", referenceName);
+    }
     o->setProperty ("tracks", trackList);
     return var (o);
 }
@@ -295,6 +300,8 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
         for (auto& iv : *list)
             s.master.inserts.push_back (insertFromVar (iv));
     readMixer (v["master"], s.master);
+    s.referenceFile = v["referenceFile"].toString();
+    s.referenceName = v["referenceName"].toString();
     s.master.isBus = s.master.isVca = false;
 
     s.assignIds();

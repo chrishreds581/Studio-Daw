@@ -567,6 +567,7 @@ std::unique_ptr<juce::AudioPluginInstance> createBuiltInEffect (const juce::Plug
     if (d.fileOrIdentifier == "581:limiter")    return std::make_unique<Limiter> (d);
     if (auto p = createCompressor (d))          return p;
     if (auto p = createEqualiser (d))           return p;
+    if (auto p = createMasteringEffect (d))     return p;
     return createBassRig (d);
 }
 
@@ -578,7 +579,9 @@ std::vector<juce::PluginDescription> getBuiltInEffects()
                                        std::tuple ("581:reverb", "581 Reverb", "Fx|Reverb"), std::tuple ("581:limiter", "581 Limiter", "Fx|Dynamics"),
                                        std::tuple ("581:proeq", "581 Pro EQ", "Fx|EQ"), std::tuple ("581:tubeeq", "581 Tube EQ", "Fx|EQ"),
                                        std::tuple ("581:fet", "581 FET Compressor", "Fx|Dynamics"), std::tuple ("581:opto", "581 Opto Compressor", "Fx|Dynamics"),
-                                       std::tuple ("581:buscomp", "581 Bus Compressor", "Fx|Dynamics"), std::tuple ("581:bass", "581 Bass Rig", "Fx|Bass") })
+                                       std::tuple ("581:buscomp", "581 Bus Compressor", "Fx|Dynamics"), std::tuple ("581:bass", "581 Bass Rig", "Fx|Bass"),
+                                       std::tuple ("581:multiband", "581 Multiband", "Fx|Dynamics|Mastering"), std::tuple ("581:imager", "581 Imager", "Fx|Stereo|Mastering"),
+                                       std::tuple ("581:maximizer", "581 Maximizer", "Fx|Dynamics|Mastering") })
     {
         juce::PluginDescription d;
         d.name = d.descriptiveName = name;

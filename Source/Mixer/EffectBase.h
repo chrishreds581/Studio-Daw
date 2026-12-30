@@ -176,5 +176,6 @@ private:
 
 std::unique_ptr<juce::AudioPluginInstance> createCompressor (const juce::PluginDescription&);
 std::unique_ptr<juce::AudioPluginInstance> createEqualiser (const juce::PluginDescription&);
+std::unique_ptr<juce::AudioPluginInstance> createMasteringEffect (const juce::PluginDescription&);
 std::unique_ptr<juce::AudioPluginInstance> createBassRig (const juce::PluginDescription&);
 } // namespace sf::effects

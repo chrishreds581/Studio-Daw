@@ -11,7 +11,7 @@ A feature is listed as done only when it is implemented and tested.
 | 5 | MIDI engine, piano roll, controllers | Recording, playback, note editor and MIDI files done; control surfaces, CC editing and tools still to come |
 | 6 | Virtual instruments | Synth, electric piano, drums and a one-sound sampler done; piano, multi-sampling and SoundFonts still to come |
 | 7 | Guitar environment | Tuner, bass rig, and studio EQs and compressors done and tested; guitar amps, cabinets, pedalboard and one-step reamping were set aside for now |
-| 8 | Mastering | Not started |
+| 8 | Mastering | Done and tested; see what is missing below |
 | 9 | Graphics and themes | Not started, apart from the default theme |
 | 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
 
@@ -36,6 +36,16 @@ A feature is listed as done only when it is implemented and tested.
 - The FET, Opto, Bus, Tube EQ and Bass Rig effects run their processing at a higher rate and add a little over a millisecond of latency, which is compensated in the mix but heard when monitoring live.
 - 581 EQ bands above about 10 kHz are narrower at 44.1 and 48 kHz than at higher rates, as with most simple digital equalisers. 581 Pro EQ and 581 Tube EQ don't have this problem.
 - The curve on an audio track stays where it is in time when the tempo changes; on an instrument track it moves with the bars.
+
+## Known limits of mastering and export
+
+- Files are exported at the session's sample rate, except that MP3 stops at 48 kHz. There is no choice of another rate yet.
+- The measurements restart each time playback starts, so play the song from start to finish to judge its loudness. The export reports the exact figures.
+- The master fader comes after the plugins. Turning it up can take the song past the maximizer's ceiling.
+- 581 Maximizer's ceiling was tested to within 0.05 dB with this app's own true-peak meter, which itself reads within the EBU's tolerance. MP3 and AAC encoding can add a few tenths, so leave at least 1 dB for streaming.
+- LAME turns MP3s below 320 kbps down by about a quarter of a decibel to avoid clipping.
+- Stems add up to the mix exactly while the master's plugins are off, except where a compressor or distortion on a shared bus reacts to several tracks together.
+- No album layout, track gaps or metadata beyond an MP3's title.
 
 ## Other known limits
 

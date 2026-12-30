@@ -107,6 +107,7 @@ struct SessionData
     Loop loop;
     double snap = 1.0;                 // see TimeGrid::division
     std::vector<TrackData> tracks;
+    juce::String referenceFile, referenceName;    // a song to compare with, in the Audio folder
     TrackData master;                  // its plugins and automation; its level is masterDb
 
     SessionData() { master.id = "master"; master.name = "Master"; master.stereo = true; }

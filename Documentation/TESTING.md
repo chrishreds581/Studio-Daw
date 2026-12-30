@@ -26,10 +26,14 @@
 | Built-in effects | Every preset at every rate stays finite and recovers from bad input; EQ bands, compressor levels, gate, limiter ceiling, delay times and reverb decay are measured |
 | Studio effects | Pro and Tube EQ filters stay within about 1 dB of the analogue curves up to 20 kHz; dynamic, mid and side bands and knob moves are checked; compressor ratios are measured; distortion that folds back is below -60 dB; the bass rig keeps the fundamental at any drive |
 | Tuner | Every string of every tuning within half a cent, at three sample rates, with overtones, decay and noise |
+| Loudness | The EBU Tech 3341 and 3342 signals tried read within tolerance at four sample rates; true peak finds levels between samples |
+| Mastering effects | The multiband is flat when idle and at any mix; the imager never changes the mono sum; the maximizer holds true peaks under its ceiling with noise, square waves and worst-case tones |
+| Reference | Plays in step with the song to the sample, and never reaches an export |
+| Export | All nine formats are read back and measured at three sample rates; stems add up to the mix |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments` or `Mixer` runs one group.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer` or `Mastering` runs one group.
 
 ## What this can't show
 

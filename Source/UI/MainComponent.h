@@ -1,5 +1,7 @@
 #pragma once
 #include "PianoRoll.h"
+#include "ExportPanel.h"
+#include "MasteringView.h"
 #include "Timeline.h"
 #include "TunerWindow.h"
 #include "../AudioEngine/DeviceController.h"
@@ -38,7 +40,7 @@ private:
     void save();
     void saveAs();
     void exportMix();
-    void startExport (const juce::File&, int bitDepth);
+    void startExport (const SessionController::ExportRequest&);
     void showAudioSettings();
     void togglePlay();
     void toggleRecord();
@@ -53,7 +55,8 @@ private:
     void enableNewMidiInputs();
     void zoom (double factor, double anchorSeconds);
     void viewChanged();
-    void setMixView (bool);
+    enum class Page { arrange, mix, master };
+    void setPage (Page);
     void moveTransport();
     bool isTransportOnTop() const { return settings.getBoolValue ("transportOnTop", false); }
     void rebuildRows();
@@ -76,7 +79,7 @@ private:
     ArrangeEditor editor { session, view };
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, masterTab { "Master" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
                      undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" }, tunerButton { "Tuner" },
                      clickButton { "Click" }, countButton { "Count-in" }, loopButton { "Loop" };
     juce::ComboBox snapBox, signature;
@@ -93,6 +96,7 @@ private:
     TimeRuler ruler { session, view };
     PianoRoll pianoRoll { session, engine.getMidiInput() };
     Console console { pluginUi };
+    MasteringView mastering { pluginUi, engine, monitor, settings };
     juce::Viewport viewport;
     juce::Component rowHolder;
     std::vector<std::unique_ptr<TrackRow>> rows;      // the master's comes last, when its automation is showing
@@ -103,7 +107,8 @@ private:
     std::unique_ptr<juce::DocumentWindow> keyboardWindow, tunerWindow;
     juce::StringArray seenMidiInputs;
     int ticks = 0;
-    bool mixView = false;
+    Page page = Page::arrange;
+    MasterMonitor monitor;
     juce::Rectangle<int> transportArea;
 };
 } // namespace sf

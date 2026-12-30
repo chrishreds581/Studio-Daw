@@ -1,6 +1,6 @@
 # Building and installing
 
-CMake downloads JUCE at a pinned commit during the first configure. To build offline, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE`.
+CMake downloads JUCE and the LAME MP3 encoder at pinned commits during the first configure. To build offline, add `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE -DFETCHCONTENT_SOURCE_DIR_LAME=/path/to/lame`.
 
 ## macOS
 
