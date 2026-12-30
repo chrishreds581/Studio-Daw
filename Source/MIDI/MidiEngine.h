@@ -16,7 +16,7 @@ struct MidiEvent
 struct MidiSequence
 {
     std::vector<MidiEvent> events;
-    static std::shared_ptr<const MidiSequence> build (const TrackData&, Tempo, double sampleRate);
+    static std::shared_ptr<const MidiSequence> build (const TrackData&, const TempoMap&);
 };
 
 /** Notes played live, from MIDI keyboards and the on-screen keys, on their way to the audio thread. */

@@ -12,6 +12,7 @@ static Curve curveFor (const TrackData& t, const juce::String& target)
 
 LiveMix::Plan LiveMix::build (const SessionData& d, double rate, const Runtimes& runtimes, const Sources& sources)
 {
+    const TempoMap map (d.tempo, d.tempoChanges, rate);
     const auto prepare = [&] (const TrackData& t)
     {
         AudioEngine::PlanEntry e;
@@ -25,7 +26,7 @@ LiveMix::Plan LiveMix::build (const SessionData& d, double rate, const Runtimes&
         if (t.isInstrument)
         {
             e.instrument = sources.instrument (t);
-            e.midi = MidiSequence::build (t, d.tempo, rate);
+            e.midi = MidiSequence::build (t, map);
         }
         if (sources.take != nullptr)
             e.take = sources.take (t);

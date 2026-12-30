@@ -58,6 +58,7 @@ void move (SessionData& d, const Selection& s, int64 delta, int trackDelta)
     if (! tracksFit)
         trackDelta = 0;
 
+    const auto map = d.getTempoMap();
     std::vector<std::pair<size_t, ClipData>> moving;
     for (size_t t = 0; t < d.tracks.size(); ++t)
     {
@@ -65,7 +66,7 @@ void move (SessionData& d, const Selection& s, int64 delta, int trackDelta)
         for (auto it = clips.begin(); it != clips.end();)
         {
             if (s.count (it->id) == 0) { ++it; continue; }
-            it->start += delta;
+            place (*it, map, it->start + delta);
             moving.emplace_back ((size_t) ((int) t + trackDelta), std::move (*it));
             it = clips.erase (it);
         }
@@ -167,6 +168,7 @@ void paste (SessionData& d, const Clipboard& copied, int64 position, int track, 
     for (auto& c : copied)
         earliest = juce::jmin (earliest, c.clip.start);
 
+    const auto map = d.getTempoMap();
     s.clear();
     for (auto& c : copied)
     {
@@ -175,7 +177,7 @@ void paste (SessionData& d, const Clipboard& copied, int64 position, int track, 
             continue;
         auto clip = c.clip;
         clip.id = juce::Uuid().toString();
-        clip.start += position - earliest;
+        place (clip, map, clip.start + position - earliest);
         s.insert (clip.id);
         d.tracks[(size_t) t].clips.push_back (std::move (clip));
     }
@@ -247,17 +249,65 @@ void crossfade (SessionData& d, const Selection& s)
         }
 }
 
-void setTempo (SessionData& d, Tempo t)
+void place (ClipData& c, const TempoMap& map, int64 newStart)
 {
-    const double ratio = d.tempo.bpm / t.bpm;
-    const auto scale = [ratio] (int64& v) { v = (int64) std::llround ((double) v * ratio); };
+    if (! c.isMidi() || map.getSegments().size() == 1)
+    {
+        c.start = newStart;
+        return;
+    }
+    const double start = map.toQuarter ((double) c.start), by = map.toQuarter ((double) newStart) - start;
+    const auto end = map.toWholeSample (map.toQuarter ((double) c.getEnd()) + by);
+    const auto origin = map.toWholeSample (map.toQuarter ((double) (c.start - c.sourceOffset)) + by);
+    c.start = newStart;
+    c.length = juce::jmax (minLength, end - newStart);
+    c.sourceOffset = newStart - origin;
+}
+
+void setTempo (SessionData& d, Tempo t) { setTempo (d, t, d.tempoChanges); }
+
+void setTempoAt (SessionData& d, int64 bar, Tempo t)
+{
+    auto changes = d.tempoChanges;
+    auto first = d.tempo;
+    auto* target = &first;
+    for (auto& c : changes)
+        if (c.bar <= bar) target = &c.tempo;
+    *target = t;
+    setTempo (d, first, std::move (changes));
+}
+
+void putTempoChange (SessionData& d, int bar, std::optional<Tempo> t)
+{
+    if (bar <= 0)
+    {
+        if (t) setTempo (d, *t);
+        return;
+    }
+    auto changes = d.tempoChanges;
+    changes.erase (std::remove_if (changes.begin(), changes.end(), [bar] (auto& c) { return c.bar == bar; }), changes.end());
+    if (t) changes.push_back ({ bar, *t });
+    std::sort (changes.begin(), changes.end(), [] (auto& a, auto& b) { return a.bar < b.bar; });
+    setTempo (d, d.tempo, std::move (changes));
+}
+
+void setTempo (SessionData& d, Tempo t, std::vector<TempoChange> changes)
+{
+    const auto before = d.getTempoMap();
+    d.tempo = t;
+    d.tempoChanges = std::move (changes);
+    const auto after = d.getTempoMap();
+    const auto scale = [&] (int64& v) { v = after.toWholeSample (before.toQuarter ((double) v)); };
     for (auto& track : d.tracks)
         for (auto& c : track.clips)
             if (c.isMidi())
             {
+                auto origin = c.start - c.sourceOffset, end = c.getEnd();
                 scale (c.start);
-                scale (c.length);
-                scale (c.sourceOffset);
+                scale (origin);
+                scale (end);
+                c.length = end - c.start;
+                c.sourceOffset = c.start - origin;
             }
 
     // Automation goes with whatever it belongs to: notes move with the tempo, recordings don't.
@@ -277,6 +327,5 @@ void setTempo (SessionData& d, Tempo t)
     follow (d.master, ! recordings);
     scale (d.loop.start);
     scale (d.loop.end);
-    d.tempo = t;
 }
 } // namespace sf::edit

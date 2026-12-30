@@ -2,22 +2,27 @@
 
 namespace sf
 {
-std::shared_ptr<const MidiSequence> MidiSequence::build (const TrackData& t, Tempo tempo, double rate)
+std::shared_ptr<const MidiSequence> MidiSequence::build (const TrackData& t, const TempoMap& map)
 {
     auto s = std::make_shared<MidiSequence>();
-    const double quarter = tempo.samplesPerQuarter (rate);
+    const auto nearly = (juce::int64) (map.getRate() * 0.0005);
 
     for (auto& c : t.clips)
+    {
+        const double origin = map.toQuarter ((double) (c.start - c.sourceOffset));
         for (auto& n : c.notes)
         {
-            const auto origin = c.start - c.sourceOffset;
-            const auto on = origin + (juce::int64) std::llround (n.start * quarter);
-            const auto off = juce::jmin (c.getEnd(), origin + (juce::int64) std::llround ((n.start + n.length) * quarter));
-            if (on < c.start || on >= c.getEnd() || off <= on)
+            // Rounding must not drop a note on the clip's edge, or let one in from just past its end.
+            auto on = map.toWholeSample (origin + n.start);
+            if (on < c.start && on >= c.start - nearly)
+                on = c.start;
+            const auto off = juce::jmin (c.getEnd(), map.toWholeSample (origin + n.start + n.length));
+            if (on < c.start || on >= c.getEnd() - nearly || off <= on)
                 continue;
             s->events.push_back ({ on,  { 0x90, (juce::uint8) n.key, (juce::uint8) n.velocity }, 3 });
             s->events.push_back ({ off, { 0x80, (juce::uint8) n.key, 0 }, 3 });
         }
+    }
 
     // At the same instant, let notes end before others begin, so repeated notes retrigger.
     std::stable_sort (s->events.begin(), s->events.end(), [] (auto& a, auto& b)

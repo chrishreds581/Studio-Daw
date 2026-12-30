@@ -15,18 +15,21 @@ struct TimelineView
 template <typename Function>
 void forEachGridLine (const TimelineView& v, const TimeGrid& g, float width, Function&& f)
 {
-    const double bar = g.tempo.samplesPerBar (g.rate) / g.rate, beat = bar / g.tempo.beats;     // seconds
+    const auto barX = [&] (juce::int64 b) { return v.toX (g.map.barToSample (b) / g.rate); };
+    const auto& shown = g.map.atSample (v.start * g.rate).tempo;
+    const double bar = shown.samplesPerBar (g.rate) / g.rate;                                    // seconds
     int every = 1;                                                                               // bars between labels
     while (every * bar * v.pixelsPerSecond < 56.0)
         every *= 2;
 
-    const bool beats = beat * v.pixelsPerSecond >= 14.0, labelBeats = beat * v.pixelsPerSecond >= 44.0;
-    for (auto b = (juce::int64) (v.start / bar) / every * every; v.toX ((double) b * bar) < width; b += every)
+    for (auto b = juce::jmax ((juce::int64) 0, g.map.barAt (v.start * g.rate)) / every * every; barX (b) < width; b += every)
     {
-        f (v.toX ((double) b * bar), b, 0, true);
-        if (beats && every == 1)
-            for (int i = 1; i < g.tempo.beats; ++i)
-                f (v.toX ((double) b * bar + i * beat), b, i, labelBeats);
+        const auto& tempo = g.map.atBar (b).tempo;
+        const double beat = tempo.samplesPerBeat (g.rate) / g.rate, pixels = beat * v.pixelsPerSecond;
+        f (barX (b), b, 0, true);
+        if (pixels >= 14.0 && every == 1)
+            for (int i = 1; i < tempo.beats; ++i)
+                f (barX (b) + (float) (i * pixels), b, i, pixels >= 44.0);
     }
 }
 } // namespace sf

@@ -154,11 +154,11 @@ void ArrangeEditor::doubleClick (int track, juce::Point<float> p, float rowHeigh
 
     // An empty bar to write in
     const auto grid = session.getGrid();
-    const double bar = grid.tempo.samplesPerBar (grid.rate);
+    const auto bar = grid.map.barAt (juce::jmax (0.0, view.toSeconds (p.x)) * grid.rate);
     ClipData c;
     c.id = juce::Uuid().toString();
-    c.start = (int64) std::llround (std::floor (juce::jmax (0.0, view.toSeconds (p.x)) * grid.rate / bar) * bar);
-    c.length = (int64) std::llround (bar);
+    c.start = (int64) std::llround (grid.map.barToSample (bar));
+    c.length = (int64) std::llround (grid.map.barToSample (bar + 1)) - c.start;
     c.name = tracks()[(size_t) track].name;
     if (session.edit ("Add Clip", [&] (SessionData& d)
         {
@@ -203,7 +203,7 @@ bool ArrangeEditor::keyPressed (const juce::KeyPress& k, int64 at)
     using K = juce::KeyPress;
     const auto cmd = juce::ModifierKeys::commandModifier;
     const bool any = ! selection.empty();
-    const auto step = session.getGrid().stepInSamples();
+    const auto step = session.getGrid().stepInSamples (getSelectedRange().start);
     const auto nudge = [&] (int direction)
     {
         const auto by = (int64) std::llround (direction * (step > 0.0 ? step : session.getGrid().rate * 0.01));
@@ -249,7 +249,7 @@ void ArrangeEditor::showMenu (juce::Component& target)
             chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this, clip] (const auto& c)
             {
                 if (c.getResult() != juce::File())
-                    onProblem (SessionController::exportMidiFile (clip, session.getData().tempo, c.getResult().withFileExtension ("mid")));
+                    onProblem (SessionController::exportMidiFile (clip, session.getGrid().map, c.getResult().withFileExtension ("mid")));
             });
         });
         m.addSeparator();

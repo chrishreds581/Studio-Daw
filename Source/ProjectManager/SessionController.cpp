@@ -522,7 +522,7 @@ void SessionController::relocateIfPlaying()
 TimeGrid SessionController::getGrid() const
 {
     const double rate = data.sampleRate > 0.0 ? data.sampleRate : engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
-    return { data.tempo, rate, data.snap };
+    return { TempoMap (data.tempo, data.tempoChanges, rate), data.snap };
 }
 
 void SessionController::setPreviewTrack (const juce::String& id)
@@ -629,10 +629,10 @@ juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64
             return r;
 
         const auto grid = getGrid();
-        const double bar = data.tempo.beats * 4.0 / data.tempo.unit;
+        const double from = grid.map.toQuarter ((double) position);
         clip.start = position;
         clip.name = name.isNotEmpty() ? name : f.getFileNameWithoutExtension();
-        clip.length = (juce::int64) std::llround (std::ceil (end / bar - 1.0e-6) * bar * data.tempo.samplesPerQuarter (grid.rate));
+        clip.length = (juce::int64) std::llround (grid.map.nextBar (grid.map.toSample (from + end))) - position;
         if (data.sampleRate <= 0.0)
             data.sampleRate = grid.rate;
         undoSteps.back().name = "Import MIDI";
@@ -648,11 +648,19 @@ juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64
     return added > 0 ? juce::Result::ok() : juce::Result::fail (f.getFileName() + " has no notes in it.");
 }
 
-juce::Result SessionController::exportMidiFile (const ClipData& c, Tempo tempo, const juce::File& f)
+juce::Result SessionController::exportMidiFile (const ClipData& c, const TempoMap& map, const juce::File& f)
 {
     juce::MidiMessageSequence s;
-    s.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / tempo.bpm)));
-    s.addEvent (juce::MidiMessage::timeSignatureMetaEvent (tempo.beats, tempo.unit));
+    // The file starts where the clip's content does, with every tempo change up to its end.
+    const double origin = map.toQuarter ((double) (c.start - c.sourceOffset)), end = map.toQuarter ((double) c.getEnd());
+    const auto* first = &map.atQuarter (origin);
+    for (auto& m : map.getSegments())
+        if (&m == first || (m.quarter > origin && m.quarter < end))
+        {
+            const double at = juce::jmax (0.0, m.quarter - origin) * 960.0;
+            s.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / m.tempo.bpm)).withTimeStamp (at));
+            s.addEvent (juce::MidiMessage::timeSignatureMetaEvent (m.tempo.beats, m.tempo.unit).withTimeStamp (at));
+        }
     for (auto& n : c.notes)
     {
         s.addEvent (juce::MidiMessage::noteOn (1, n.key, (juce::uint8) n.velocity).withTimeStamp (n.start * 960.0));
@@ -761,7 +769,7 @@ void SessionController::rebuildEngine()
         runtimes[t.id]->playback.setClips (openClips (t, true));
     }
 
-    engine.setTempo (data.tempo);
+    engine.setTempo ({ data.tempo, data.tempoChanges, runtimeRate });
     engine.setLoop (data.loopOn ? data.loop : Loop());
     engine.metronome.store (data.metronome);
 
@@ -1089,7 +1097,7 @@ juce::Result SessionController::record (juce::int64 position)
     takeLoop = data.loopOn && position < data.loop.end ? data.loop : Loop();
     rebuildEngine();
 
-    const int countIn = (int) std::llround (data.countInBars * data.tempo.samplesPerBar (data.sampleRate));
+    const int countIn = (int) std::llround (data.countInBars * data.getTempoMap().atSample ((double) position).tempo.samplesPerBar (data.sampleRate));
     if (! engine.play (position, true, countIn))
     {
         for (auto& t : takes)
@@ -1190,7 +1198,7 @@ bool SessionController::poll()
     if (midiTake != nullptr)
     {
         // Each time round a loop adds to the same part, which is how drums are built up.
-        const double quarter = data.tempo.samplesPerQuarter (data.sampleRate), bar = data.tempo.samplesPerBar (data.sampleRate);
+        const auto map = data.getTempoMap();
         const bool looped = takeLoop.isActive() && midiTake->getEnd() > takeLoop.end;
         std::vector<std::pair<Loop, MidiTake::Note>> played;             // where on the timeline
         auto from = midiTakeStart;
@@ -1204,7 +1212,10 @@ bool SessionController::poll()
         {
             std::vector<NoteData> notes;
             for (auto& [where, n] : played)
-                notes.push_back ({ (double) (where.start - from) / quarter, juce::jmax (0.02, (double) (where.end - where.start) / quarter), n.key, n.velocity });
+            {
+                const double start = map.toQuarter ((double) where.start);
+                notes.push_back ({ start - map.toQuarter ((double) from), juce::jmax (0.02, map.toQuarter ((double) where.end) - start), n.key, n.velocity });
+            }
             std::stable_sort (notes.begin(), notes.end(), [] (auto& x, auto& y) { return x.start < y.start; });
             for (auto& t : data.tracks)
                 if (t.isInstrument && t.arm)
@@ -1212,7 +1223,7 @@ bool SessionController::poll()
                     ClipData c;
                     c.start = from;
                     // End on a bar line, which is what you want to repeat or edit.
-                    c.length = looped ? takeLoop.end - from : (juce::int64) std::llround (std::ceil ((double) midiTake->getEnd() / bar) * bar) - from;
+                    c.length = looped ? takeLoop.end - from : (juce::int64) std::llround (map.nextBar ((double) midiTake->getEnd())) - from;
                     c.name = t.name;
                     c.notes = notes;
                     t.clips.push_back (std::move (c));
@@ -1341,7 +1352,7 @@ SessionController::ExportJob SessionController::makeExportJob (const ExportReque
     own[data.master.id]->stereo.store (true);
 
     auto& e = studio->engine;
-    e.setTempo (data.tempo);
+    e.setTempo ({ data.tempo, data.tempoChanges, rate });
     e.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
     e.setTracks (std::move (plan.entries), std::move (plan.master), nullptr);
     e.prepareOffline (rate);

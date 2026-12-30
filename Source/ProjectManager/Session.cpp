@@ -17,6 +17,9 @@ static juce::Result writeJson (const juce::File& file, const var& v)
                                                            : juce::Result::fail ("Can't write " + file.getFullPathName());
 }
 
+/** An entry in a list, or nothing if a damaged file has something else there. */
+static var item (const var& list, int i) { return list.isArray() && i < list.size() ? list[i] : var(); }
+
 static var insertToVar (const InsertData& i)
 {
     auto* p = new juce::DynamicObject();
@@ -75,7 +78,7 @@ static ClipData clipFromVar (const var& cv)
     c.name         = cv["name"].toString();
     if (auto* notes = cv["notes"].getArray())
         for (auto& n : *notes)
-            c.notes.push_back ({ (double) n[0], (double) n[1], juce::jlimit (0, 127, (int) n[2]), juce::jlimit (1, 127, (int) n[3]) });
+            c.notes.push_back ({ (double) item (n, 0), (double) item (n, 1), juce::jlimit (0, 127, (int) item (n, 2)), juce::jlimit (1, 127, (int) item (n, 3)) });
     return c;
 }
 
@@ -134,7 +137,7 @@ static void readMixer (const var& v, TrackData& t)
             lane.on = (bool) a["on"];
             if (auto* points = a["points"].getArray())
                 for (auto& q : *points)
-                    lane.points.push_back ({ (juce::int64) q[0], (float) (double) q[1] });
+                    lane.points.push_back ({ (juce::int64) item (q, 0), (float) (double) item (q, 1) });
             std::stable_sort (lane.points.begin(), lane.points.end(), [] (auto& x, auto& y) { return x.position < y.position; });
             t.automation.push_back (std::move (lane));
         }
@@ -230,7 +233,8 @@ var SessionData::toVar() const
 
     auto* o = new juce::DynamicObject();
     o->setProperty ("application", formatName);
-    o->setProperty ("formatVersion", formatVersion);
+    // Older versions of 581 can still open anything they would play correctly.
+    o->setProperty ("formatVersion", tempoChanges.empty() ? 2 : formatVersion);
     o->setProperty ("sampleRate", sampleRate);
     o->setProperty ("masterDb", masterDb);
     o->setProperty ("recordOffset", recordOffset);
@@ -238,6 +242,13 @@ var SessionData::toVar() const
     o->setProperty ("tempo", tempo.bpm);
     o->setProperty ("beats", tempo.beats);
     o->setProperty ("beatUnit", tempo.unit);
+    if (! tempoChanges.empty())
+    {
+        juce::Array<var> changes;
+        for (auto& c : tempoChanges)
+            changes.add (juce::Array<var> { c.bar, c.tempo.bpm, c.tempo.beats, c.tempo.unit });
+        o->setProperty ("tempoChanges", changes);
+    }
     o->setProperty ("metronome", metronome);
     o->setProperty ("countInBars", countInBars);
     o->setProperty ("loopOn", loopOn);
@@ -287,6 +298,11 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
         s.loop         = { (juce::int64) v["loopStart"], (juce::int64) v["loopEnd"] };
         s.snap         = (double) v["snap"];
     }
+
+    if (auto* changes = v["tempoChanges"].getArray())
+        for (auto& c : *changes)
+            if (const int bar = (int) item (c, 0); bar > (s.tempoChanges.empty() ? 0 : s.tempoChanges.back().bar))
+                s.tempoChanges.push_back ({ bar, { juce::jlimit (20.0, 400.0, (double) item (c, 1)), juce::jlimit (1, 32, (int) item (c, 2)), juce::jlimit (1, 32, (int) item (c, 3)) } });
 
     if (s.bitDepth != 16 && s.bitDepth != 24)
         s.bitDepth = 32;

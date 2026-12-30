@@ -172,32 +172,36 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     snapBox.onChange = [this] { if (const int i = snapBox.getSelectedId(); i > 0) session.setSnap (snapValues[i - 1]); };
 
     tempo.setEditable (true);
-    tempo.setTooltip ("Tempo in beats per minute. Click to change.");
+    tempo.setTooltip ("Tempo where the playhead is, in beats per minute. Click to change. Right-click the ruler to start a new tempo.");
     tempo.setJustificationType (juce::Justification::centred);
     tempo.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     look::follow (tempo, juce::Label::backgroundColourId, [] { return colours::field; });
     tempo.onTextChange = [this]
     {
-        auto t = session.getData().tempo;
+        const auto map = session.getGrid().map;
+        const auto bar = map.barAt ((double) engine.getPosition());
+        auto t = map.atBar (bar).tempo;
         const double bpm = tempo.getText().getDoubleValue();
         if (bpm >= 20.0 && bpm <= 400.0 && ! juce::approximatelyEqual (bpm, t.bpm))
         {
             t.bpm = bpm;
-            session.edit ("Tempo", [t] (SessionData& d) { edit::setTempo (d, t); });
+            session.edit ("Tempo", [t, bar] (SessionData& d) { edit::setTempoAt (d, bar, t); });
         }
         changeListenerCallback (nullptr);
     };
     signature.setTooltip ("Time signature");
-    for (auto [beats, unit] : { std::pair (4, 4), std::pair (3, 4), std::pair (2, 4), std::pair (5, 4), std::pair (6, 4), std::pair (7, 4), std::pair (6, 8), std::pair (7, 8), std::pair (9, 8), std::pair (12, 8) })
+    for (auto [beats, unit] : TimeRuler::signatures)
         signature.addItem (juce::String (beats) + "/" + juce::String (unit), beats * 100 + unit);
     signature.onChange = [this]
     {
         const int id = signature.getSelectedId();
         if (id <= 0) return;
-        auto t = session.getData().tempo;
+        const auto map = session.getGrid().map;
+        const auto bar = map.barAt ((double) engine.getPosition());
+        auto t = map.atBar (bar).tempo;
         t.beats = id / 100;
         t.unit = id % 100;
-        session.edit ("Time Signature", [t] (SessionData& d) { d.tempo = t; });
+        session.edit ("Time Signature", [t, bar] (SessionData& d) { edit::setTempoAt (d, bar, t); });
     };
     for (juce::Component* c : std::initializer_list<juce::Component*> { &snapBox, &tempo, &signature })
     {
@@ -604,6 +608,15 @@ void MainComponent::seek (juce::int64 pos)
         report (session.play (pos));
 }
 
+void MainComponent::showTempo()
+{
+    if (tempo.isBeingEdited() || signature.isPopupActive())
+        return;
+    const auto t = session.getGrid().map.atSample ((double) engine.getPosition()).tempo;
+    tempo.setText (juce::String (t.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."), juce::dontSendNotification);
+    signature.setSelectedId (t.beats * 100 + t.unit, juce::dontSendNotification);
+}
+
 void MainComponent::toggleLoop()
 {
     const auto& d = session.getData();
@@ -614,7 +627,7 @@ void MainComponent::toggleLoop()
         if (const auto s = editor.getSelectedRange(); s.isActive())
             loop = s;
         else if (! loop.isActive())
-            loop = { 0, (juce::int64) std::llround (4.0 * d.tempo.samplesPerBar (session.getGrid().rate)) };
+            loop = { 0, (juce::int64) std::llround (session.getGrid().map.barToSample (4)) };
     }
     session.setLoop (! d.loopOn, loop);
 }
@@ -1007,8 +1020,7 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
     clickButton.setToggleState (d.metronome, juce::dontSendNotification);
     countButton.setToggleState (d.countInBars > 0, juce::dontSendNotification);
     loopButton.setToggleState (d.loopOn, juce::dontSendNotification);
-    tempo.setText (juce::String (d.tempo.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."), juce::dontSendNotification);
-    signature.setSelectedId (d.tempo.beats * 100 + d.tempo.unit, juce::dontSendNotification);
+    showTempo();
     for (int i = 0; i < (int) std::size (snapValues); ++i)
         if (juce::approximatelyEqual (snapValues[i], d.snap))
             snapBox.setSelectedId (i + 1, juce::dontSendNotification);
@@ -1141,6 +1153,7 @@ void MainComponent::timerCallback()
     if (++ticks % 10 == 0)
     {
         autosave();
+        showTempo();
         using S = DeviceController::Status;
         const auto status = devices.getStatus();
         const auto prefix = status == S::fallback ? "Using a substitute device: " : status == S::recovering ? "Reconnecting: " : "";

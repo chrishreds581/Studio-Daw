@@ -53,6 +53,7 @@ private:
     void toggleRecord();
     void seek (juce::int64 position);
     void toggleLoop();
+    void showTempo();
     void openNotes (const juce::String& clipId);
     void openTakes (const juce::String& trackId);
     void showImportDialog();

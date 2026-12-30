@@ -75,7 +75,7 @@ public:
     void addImportedAudio (const std::vector<ImportedAudio>&, const juce::String& trackId, juce::int64 position);
     /** Adds an instrument track for each part of a .mid file. */
     juce::Result importMidiFile (const juce::File&, juce::int64 position);
-    static juce::Result exportMidiFile (const ClipData&, Tempo, const juce::File&);
+    static juce::Result exportMidiFile (const ClipData&, const TempoMap&, const juce::File&);
 
     // Tracks -----------------------------------------------------------------
     juce::String addTrack (const juce::String& name = {});

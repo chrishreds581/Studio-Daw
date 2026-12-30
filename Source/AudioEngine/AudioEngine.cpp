@@ -163,6 +163,7 @@ void AudioEngine::setTracks (std::vector<PlanEntry> entries, PlanEntry master, s
     next->master = std::move (master);
     next->midiTake = std::move (midiTake);
     next->reference = reference;
+    next->tempo = tempo;
     next->findStages();
     disk->setEntries (std::move (entries));
     delete pendingPlan.exchange (next.release(), std::memory_order_acq_rel);
@@ -431,13 +432,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     callbackCount.fetch_add (1, std::memory_order_relaxed);
 }
 
-void AudioEngine::setTempo (Tempo t) noexcept
-{
-    bpm.store (t.bpm);
-    beatsPerBar.store (t.beats);
-    beatUnit.store (t.unit);
-}
-
 void AudioEngine::addClicks (int n) noexcept
 {
     const bool always = metronome.load (std::memory_order_relaxed);
@@ -445,8 +439,10 @@ void AudioEngine::addClicks (int n) noexcept
         return;
 
     const auto rate = sampleRate.load (std::memory_order_relaxed);
-    const Tempo tempo { bpm.load (std::memory_order_relaxed), beatsPerBar.load (std::memory_order_relaxed), beatUnit.load (std::memory_order_relaxed) };
-    const double beat = tempo.samplesPerBeat (rate);
+    const auto& map = plan != nullptr ? *plan->tempo : steadyTempo;
+    const TempoMap::Segment* segment = nullptr;
+    double beat = 0.0, segmentEnd = 0.0;
+    juce::int64 previous = -1;
     const float level = clickGain.load (std::memory_order_relaxed);
     const double length = rate * 0.03;
 
@@ -457,12 +453,20 @@ void AudioEngine::addClicks (int n) noexcept
             continue;
 
         const auto at = stream < startPos ? stream : activeLoop.map (stream);
-        const auto index = (juce::int64) std::floor (((double) at + 0.5) / beat);
-        const double age = (double) (at - std::llround ((double) index * beat));
+        // The count-in runs at the tempo of the place it leads to.
+        if (segment == nullptr || at < previous || (double) at + 0.5 >= segmentEnd)
+        {
+            segment = &map.atSample ((double) juce::jmax (startPos, at) + 0.5);
+            beat = segment->tempo.samplesPerBeat (rate);
+            segmentEnd = map.endOf (*segment);
+        }
+        previous = at;
+        const auto index = (juce::int64) std::floor (((double) at + 0.5 - segment->sample) / beat);
+        const double age = (double) (at - std::llround (segment->sample + (double) index * beat));
 
         if (age < length)
         {
-            const bool accent = ((index % tempo.beats) + tempo.beats) % tempo.beats == 0;
+            const bool accent = ((index % segment->tempo.beats) + segment->tempo.beats) % segment->tempo.beats == 0;
             const float s = level * (float) (std::sin (juce::MathConstants<double>::twoPi * (accent ? 1760.0 : 1175.0) * age / rate)
                                              * std::exp (-age / (rate * 0.006)));
             mixL[i] += s;
@@ -886,18 +890,20 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
     juce::FloatVectorOperations::clear (mixL, n);
     juce::FloatVectorOperations::clear (mixR, n);
 
-    const Tempo tempo { bpm.load (std::memory_order_relaxed), beatsPerBar.load (std::memory_order_relaxed), beatUnit.load (std::memory_order_relaxed) };
+    const auto& map = plan != nullptr ? *plan->tempo : steadyTempo;
     const auto rate = juce::jmax (1.0, sampleRate.load (std::memory_order_relaxed));
     const auto here = activeLoop.map (juce::jmax (playPos, startPos));
     playHead.info.setTimeInSamples (here);
     playHead.info.setTimeInSeconds ((double) here / rate);
-    playHead.info.setPpqPosition ((double) here / tempo.samplesPerQuarter (rate));
-    playHead.info.setPpqPositionOfLastBarStart (std::floor ((double) here / tempo.samplesPerBar (rate)) * tempo.beats * 4.0 / tempo.unit);
-    playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { tempo.beats, tempo.unit });
+    const auto& segment = map.atSample ((double) here);
+    const double since = ((double) here - segment.sample) / segment.tempo.samplesPerQuarter (map.getRate()), barLength = TempoMap::quartersPerBar (segment.tempo);
+    playHead.info.setPpqPosition (segment.quarter + since);
+    playHead.info.setPpqPositionOfLastBarStart (segment.quarter + std::floor (since / barLength + 1.0e-9) * barLength);
+    playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { segment.tempo.beats, segment.tempo.unit });
     playHead.info.setIsLooping (activeLoop.isActive());
     playHead.info.setIsPlaying (playing);
     playHead.info.setIsRecording (capture);
-    playHead.info.setBpm (tempo.bpm);
+    playHead.info.setBpm (segment.tempo.bpm);
 
     collectLiveMidi (n);
 

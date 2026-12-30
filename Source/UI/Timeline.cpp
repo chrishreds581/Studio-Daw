@@ -24,6 +24,9 @@ juce::int64 TimeRuler::at (const juce::MouseEvent& e) const
 
 void TimeRuler::mouseDown (const juce::MouseEvent& e)
 {
+    const auto grid = session.getGrid();
+    if (e.mods.isPopupMenu())
+        return showTempoMenu (grid.map.barAt ((double) at (e)));
     settingLoop = e.y < loopHeight && ! session.isRecording();
     loopFrom = at (e);
     dragged = {};
@@ -33,11 +36,63 @@ void TimeRuler::mouseDown (const juce::MouseEvent& e)
 
 void TimeRuler::mouseDrag (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+        return;
     if (! settingLoop)
         return onSeek (at (e));
     const auto to = at (e);
     dragged = { juce::jmin (loopFrom, to), juce::jmax (loopFrom, to) };
     repaint();
+}
+
+juce::String TimeRuler::describe (const Tempo& t)
+{
+    return juce::String (t.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + "  " + juce::String (t.beats) + "/" + juce::String (t.unit);
+}
+
+void TimeRuler::showTempoMenu (juce::int64 bar)
+{
+    if (session.isRecording())
+        return;
+    const auto& changes = session.getData().tempoChanges;
+    const bool here = bar == 0 || std::any_of (changes.begin(), changes.end(), [bar] (auto& c) { return c.bar == bar; });
+    juce::PopupMenu m;
+    m.addItem ((here ? "Change tempo at bar " : "New tempo from bar ") + juce::String (bar + 1) + "...", [this, bar] { editTempo (bar); });
+    if (here && bar > 0)
+        m.addItem ("Remove tempo change", [this, bar] { session.edit ("Remove Tempo Change", [bar] (SessionData& d) { edit::putTempoChange (d, (int) bar, {}); }); });
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+void TimeRuler::editTempo (juce::int64 bar)
+{
+    const auto now = session.getGrid().map.atBar (bar).tempo;
+    auto* w = new juce::AlertWindow ("Tempo from bar " + juce::String (bar + 1), "Notes and the loop stay in their bars. Audio stays where it is in time.", juce::MessageBoxIconType::NoIcon, getTopLevelComponent());
+    w->addTextEditor ("bpm", juce::String (now.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."), "Beats per minute (20 to 400)");
+    juce::StringArray names;
+    int index = 0;
+    for (auto [beats, unit] : signatures)
+    {
+        if (beats == now.beats && unit == now.unit) index = names.size();
+        names.add (juce::String (beats) + "/" + juce::String (unit));
+    }
+    w->addComboBox ("signature", names, "Time signature");
+    w->getComboBoxComponent ("signature")->setSelectedItemIndex (index);
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<TimeRuler> (this), w, bar] (int result)
+    {
+        const double bpm = w->getTextEditorContents ("bpm").getDoubleValue();
+        if (safe == nullptr || result != 1 || bpm < 20.0 || bpm > 400.0)
+            return;
+        const auto [beats, unit] = signatures[(size_t) juce::jmax (0, w->getComboBoxComponent ("signature")->getSelectedItemIndex())];
+        safe->session.edit ("Tempo Change", [&, t = Tempo { bpm, beats, unit }] (SessionData& d) { edit::putTempoChange (d, (int) bar, t); });
+    }), true);
+    // The new window takes the keyboard a moment after it opens, so hand it to the box after that.
+    for (int delay : { 0, 60, 200 })
+        juce::Timer::callAfterDelay (delay, [box = juce::Component::SafePointer<juce::TextEditor> (w->getTextEditor ("bpm"))]
+        {
+            if (box != nullptr && ! box->hasKeyboardFocus (true)) { box->grabKeyboardFocus(); box->selectAll(); }
+        });
 }
 
 void TimeRuler::mouseUp (const juce::MouseEvent&)
@@ -79,6 +134,19 @@ void TimeRuler::paint (juce::Graphics& g)
                         juce::Rectangle<float> (x + 4.0f, (float) loopHeight, 60.0f, (float) getHeight() - loopHeight - 2.0f), juce::Justification::centredLeft);
         }
     });
+
+    g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+    for (auto& s : grid.map.getSegments())
+        if (const float at = view.toX (s.sample / grid.rate); s.bar > 0 && at > -120.0f && at < (float) getWidth())
+        {
+            const auto text = describe (s.tempo);
+            const auto r = juce::Rectangle<float> (at + 24.0f, (float) loopHeight + 1.0f, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 10.0f, (float) getHeight() - loopHeight - 4.0f);
+            g.setColour (colours::accent.withAlpha (0.85f));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.fillRect (at, (float) loopHeight, 2.0f, (float) getHeight());
+            g.setColour (colours::accent.contrasting (0.95f));
+            g.drawText (text, r, juce::Justification::centred);
+        }
 
     const float x = view.toX (playhead);
     juce::Path marker;
@@ -187,13 +255,17 @@ void TrackRow::paintClip (juce::Graphics& g, const TrackData& t, const ClipData&
         for (auto& n : c.notes) { low = juce::jmin (low, n.key); high = juce::jmax (high, n.key); }
         const float rows = (float) juce::jmax (12, high - low + 1), h = juce::jmax (1.5f, (body.getHeight() - 4.0f) / rows);
         const float middle = (float) (low + high) * 0.5f;
-        const double quarter = session.getGrid().tempo.samplesPerQuarter (rate);
+        const auto map = session.getGrid().map;
+        const double origin = map.toQuarter ((double) (c.start - c.sourceOffset));
         juce::Graphics::ScopedSaveState notes (g);
         g.reduceClipRegion (body.getSmallestIntegerContainer());
         g.setColour (base.brighter (0.9f));
         for (auto& n : c.notes)
-            g.fillRect (r.getX() + (float) ((n.start * quarter - (double) c.sourceOffset) / rate * pixels), body.getCentreY() - ((float) n.key - middle) * h - h * 0.5f,
-                        juce::jmax (2.0f, (float) (n.length * quarter / rate * pixels) - 1.0f), juce::jmax (1.0f, h - 0.5f));
+        {
+            const double on = map.toSample (origin + n.start), off = map.toSample (origin + n.start + n.length);
+            g.fillRect (r.getX() + (float) ((on - (double) c.start) / rate * pixels), body.getCentreY() - ((float) n.key - middle) * h - h * 0.5f,
+                        juce::jmax (2.0f, (float) ((off - on) / rate * pixels) - 1.0f), juce::jmax (1.0f, h - 0.5f));
+        }
     }
     else if (! visible.isEmpty())
     {

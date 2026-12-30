@@ -129,7 +129,7 @@ set_target_properties(StudioForgePro PROPERTIES XCODE_GENERATE_SCHEME ON XCODE_S
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Tests/TempoTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame

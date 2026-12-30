@@ -56,8 +56,8 @@ void PianoRoll::open (const juce::String& id)
     const int middle = notes.empty() ? (drums ? 42 : 60) : (low + high) / 2;
     scrollY = (127 - middle) * rowHeight - gridArea().getHeight() / 2;
     const auto grid = session.getGrid();
-    viewStart = juce::jmax (0.0, (double) c->start / grid.tempo.samplesPerQuarter (grid.rate) - 0.25);
-    pixelsPerQuarter = juce::jlimit (12.0, 160.0, (double) gridArea().getWidth() / juce::jmax (1.0, (double) c->length / grid.tempo.samplesPerQuarter (grid.rate) + 0.5));
+    viewStart = juce::jmax (0.0, grid.map.toQuarter ((double) c->start) - 0.25);
+    pixelsPerQuarter = juce::jlimit (12.0, 160.0, (double) gridArea().getWidth() / juce::jmax (1.0, grid.map.toQuarter ((double) c->getEnd()) - grid.map.toQuarter ((double) c->start) + 0.5));
     updateScroll();
     repaint();
 }
@@ -88,13 +88,13 @@ double PianoRoll::origin() const
 {
     const auto grid = session.getGrid();
     const auto* c = clip();
-    return c != nullptr ? (double) (c->start - c->sourceOffset) / grid.tempo.samplesPerQuarter (grid.rate) : 0.0;
+    return c != nullptr ? grid.map.toQuarter ((double) (c->start - c->sourceOffset)) : 0.0;
 }
 
 double PianoRoll::step() const
 {
     const auto grid = session.getGrid();
-    return grid.division < 0.0 ? grid.tempo.beats * 4.0 / grid.tempo.unit : grid.division;
+    return grid.division < 0.0 ? TempoMap::quartersPerBar (grid.map.atQuarter (origin()).tempo) : grid.division;
 }
 
 juce::Rectangle<int> PianoRoll::gridArea() const
@@ -137,13 +137,12 @@ void PianoRoll::commit (const juce::String& name)
 
         // Writing past the end makes the clip longer, in whole bars.
         const auto grid = session.getGrid();
-        const double quarter = grid.tempo.samplesPerQuarter (grid.rate), bar = grid.tempo.samplesPerBar (grid.rate);
         double end = 0.0;
         for (auto& n : notes)
             end = juce::jmax (end, n.start + 1.0e-3);
-        const double endOnTimeline = (double) (c->start - c->sourceOffset) + end * quarter;
+        const double endOnTimeline = grid.map.toSample (origin() + end);
         if (endOnTimeline > (double) c->getEnd())
-            c->length = (juce::int64) std::llround (std::ceil (endOnTimeline / bar) * bar) - c->start;
+            c->length = (juce::int64) std::llround (grid.map.nextBar (endOnTimeline)) - c->start;
     });
 }
 
@@ -402,7 +401,7 @@ void PianoRoll::updateScroll()
 
     const auto* c = clip();
     const auto g = session.getGrid();
-    const double visible = grid.getWidth() / pixelsPerQuarter, end = c != nullptr ? (double) c->getEnd() / g.tempo.samplesPerQuarter (g.rate) : 0.0;
+    const double visible = grid.getWidth() / pixelsPerQuarter, end = c != nullptr ? g.map.toQuarter ((double) c->getEnd()) : 0.0;
     horizontal.setRangeLimits (0.0, juce::jmax (end, viewStart) + visible, juce::dontSendNotification);
     horizontal.setCurrentRange (viewStart, visible, juce::dontSendNotification);
 }
@@ -433,8 +432,7 @@ void PianoRoll::paint (juce::Graphics& g)
     if (c == nullptr)
         return;
 
-    const double quarter = time.tempo.samplesPerQuarter (time.rate);
-    const float clipLeft = toX ((double) c->sourceOffset / quarter), clipRight = toX ((double) (c->sourceOffset + c->length) / quarter);
+    const float clipLeft = toX (time.map.toQuarter ((double) c->start) - origin()), clipRight = toX (time.map.toQuarter ((double) c->getEnd()) - origin());
 
     {
         juce::Graphics::ScopedSaveState saved (g);
@@ -452,11 +450,11 @@ void PianoRoll::paint (juce::Graphics& g)
         // Grid at the snap setting, never denser than 6 pixels
         double s = step() > 0.0 ? step() : 1.0;
         while (s * pixelsPerQuarter < 6.0) s *= 2.0;
-        const double beat = 4.0 / time.tempo.unit, bar = beat * time.tempo.beats;
         for (auto i = (juce::int64) (viewStart / s); toX ((double) i * s - origin()) < (float) grid.getRight(); ++i)
         {
-            const double q = (double) i * s;
-            const bool onBar = std::abs (q / bar - std::round (q / bar)) < 1.0e-6, onBeat = std::abs (q / beat - std::round (q / beat)) < 1.0e-6;
+            const auto& segment = time.map.atQuarter ((double) i * s);
+            const double q = (double) i * s, since = q - segment.quarter, beat = 4.0 / segment.tempo.unit, bar = beat * segment.tempo.beats;
+            const bool onBar = std::abs (since / bar - std::round (since / bar)) < 1.0e-6, onBeat = std::abs (since / beat - std::round (since / beat)) < 1.0e-6;
             g.setColour (colours::text.withAlpha (onBar ? 0.22f : onBeat ? 0.10f : 0.04f));
             g.fillRect (toX (q - origin()), (float) grid.getY(), 1.0f, (float) grid.getHeight());
         }
@@ -506,9 +504,7 @@ void PianoRoll::paint (juce::Graphics& g)
     g.fillRect (0, barHeight, getWidth(), rulerHeight);
     g.setFont (juce::FontOptions (11.0f));
     const TimelineView view { viewStart, pixelsPerQuarter };       // in quarter notes rather than seconds
-    TimeGrid inQuarters = time;
-    inQuarters.rate = quarter;                                     // makes one "second" equal one quarter note
-    inQuarters.tempo.bpm = 60.0;
+    const TimeGrid inQuarters (time.map.inQuarters(), time.division);
     forEachGridLine (view, inQuarters, (float) grid.getWidth(), [&] (float x, juce::int64 bar, int beat, bool label)
     {
         if (! label || x < -1.0f) return;
@@ -533,7 +529,7 @@ void PianoRoll::paint (juce::Graphics& g)
         }
     }
 
-    const float x = toX ((double) playhead / quarter - origin());
+    const float x = toX (time.map.toQuarter ((double) playhead) - origin());
     if (x >= (float) keyWidth && x < (float) grid.getRight())
     {
         g.setColour (colours::text);

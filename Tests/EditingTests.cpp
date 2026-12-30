@@ -67,7 +67,7 @@ private:
         expectEquals ((int) d.tracks[0].clips.size(), 1);
 
         beginTest ("Snapping and bar positions");
-        TimeGrid g { { 120.0, 3, 4 }, 48000.0, 1.0 };
+        TimeGrid g (Tempo { 120.0, 3, 4 }, 48000.0, 1.0);
         expectEquals (g.snap (35000), (int64) 24000);
         g.division = -1.0;
         expectEquals (g.snap (50000), (int64) 72000);
@@ -555,11 +555,11 @@ private:
         ClipData c;
         c.notes = { { 0.0, 0.5, 40, 90 }, { 1.25, 2.0, 52, 101 }, { 4.0, 0.25, 47, 64 } };
         const auto f = folder.getChildFile ("part.mid");
-        expect (SessionController::exportMidiFile (c, { 120.0, 4, 4 }, f).wasOk());
+        expect (SessionController::exportMidiFile (c, TempoMap(), f).wasOk());
         expect (rig.session.importMidiFile (f, 48000).wasOk());
         const auto& clip = rig.session.getData().tracks.at (0).clips.at (0);
         expectEquals (clip.start, (int64) 48000);
-        expectEquals (clip.length, (int64) 192000);
+        expectEquals (clip.getEnd(), (int64) 192000);                  // a bar line
         expectEquals ((int) clip.notes.size(), 3);
         for (size_t i = 0; i < clip.notes.size(); ++i)
         {

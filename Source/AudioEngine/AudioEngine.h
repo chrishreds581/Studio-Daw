@@ -117,7 +117,8 @@ public:
     bool play (juce::int64 position, bool record = false, int countIn = 0);
     /** Used from the next play(). A recording goes round it too, as one continuous take. */
     void setLoop (Loop l) noexcept                  { loop = l; }
-    void setTempo (Tempo) noexcept;
+    /** Takes effect with the next setTracks(). */
+    void setTempo (TempoMap m)                     { tempo = std::make_shared<const TempoMap> (std::move (m)); }
     std::atomic<bool> metronome { false };
     std::atomic<float> clickGain { 0.5f };
     bool isCountingIn() const noexcept             { return countingIn.load(); }
@@ -189,6 +190,7 @@ private:
         PlanEntry master;
         std::shared_ptr<MidiTake> midiTake;
         std::shared_ptr<const ReferenceTrack> reference;
+        std::shared_ptr<const TempoMap> tempo;
         std::vector<int> order, stageEnds;           // entries in stages; those in one stage don't depend on each other
         void findStages();
     };
@@ -276,13 +278,13 @@ private:
     MidiInputQueue midiInput;
     std::atomic<int> deviceLatency { 0 }, outputLatency { 0 }, recordOffset { 0 };
     std::atomic<bool> deviceRunning { false }, countingIn { false };
-    std::atomic<double> bpm { 120.0 };
-    std::atomic<int> beatsPerBar { 4 }, beatUnit { 4 };
 
     juce::uint32 lastGeneration = 0;             // message thread only
     int leadIn = 0;                              // message thread only
     std::shared_ptr<const ReferenceTrack> reference;   // message thread only
     Loop loop;                                   // message thread only
+    std::shared_ptr<const TempoMap> tempo { std::make_shared<const TempoMap>() };     // likewise
+    const TempoMap steadyTempo;                  // until there is a plan
     std::unique_ptr<DiskThread> disk;
 
     JUCE_DECLARE_NON_COPYABLE (AudioEngine)

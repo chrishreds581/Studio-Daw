@@ -25,18 +25,23 @@ class TimeRuler final : public juce::Component, public juce::SettableTooltipClie
 public:
     TimeRuler (SessionController& s, const TimelineView& v) : session (s), view (v)
     {
-        setTooltip ("Click to move the playhead. Drag along the top edge to set a loop.");
+        setTooltip ("Click to move the playhead. Drag along the top edge to set a loop. Right-click to change the tempo from a bar.");
     }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    /** The time signatures on offer. */
+    static constexpr std::pair<int, int> signatures[] { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
     std::function<void (juce::int64)> onSeek;
     double playhead = 0.0;
 
 private:
     static constexpr int loopHeight = 10;
     juce::int64 at (const juce::MouseEvent&) const;
+    static juce::String describe (const Tempo&);
+    void showTempoMenu (juce::int64 bar);
+    void editTempo (juce::int64 bar);
     SessionController& session;
     const TimelineView& view;
     bool settingLoop = false;

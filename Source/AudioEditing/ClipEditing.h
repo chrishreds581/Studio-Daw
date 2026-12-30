@@ -34,5 +34,12 @@ void reverse (SessionData&, const Selection&);
 /** Fades each selected clip across wherever it overlaps an earlier clip. */
 void crossfade (SessionData&, const Selection&);
 /** Changes tempo. MIDI and the loop keep their bars; audio keeps its place in time. */
-void setTempo (SessionData&, Tempo);
+void setTempo (SessionData&, Tempo first, std::vector<TempoChange>);
+void setTempo (SessionData&, Tempo first);
+/** Changes the tempo that applies at a bar, up to the next change. */
+void setTempoAt (SessionData&, juce::int64 bar, Tempo);
+/** Starts a new tempo at a bar, or with nothing, removes the change there. */
+void putTempoChange (SessionData&, int bar, std::optional<Tempo>);
+/** Puts a MIDI clip somewhere else, keeping its length in beats. */
+void place (ClipData&, const TempoMap&, juce::int64 newStart);
 } // namespace sf::edit

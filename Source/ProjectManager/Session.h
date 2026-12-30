@@ -1,5 +1,5 @@
 #pragma once
-#include "../AudioEngine/Loop.h"
+#include "../AudioEngine/TempoMap.h"
 #include <vector>
 
 namespace sf
@@ -104,13 +104,14 @@ struct TrackData
 /** The saved document. Plain data; positions and lengths are in samples at `sampleRate`. */
 struct SessionData
 {
-    static constexpr int formatVersion = 2;       // 2 added buses, sends and automation
+    static constexpr int formatVersion = 3;       // 2 added buses, sends and automation; 3 tempo changes
 
     double sampleRate = 0.0;           // 0 until the first audio exists
     float masterDb = 0.0f;
     int recordOffset = 0;              // user latency correction, samples
     int bitDepth = 32;                 // of new recordings
-    Tempo tempo;
+    Tempo tempo;                       // at the start
+    std::vector<TempoChange> tempoChanges;         // in order of bar
     bool metronome = false, loopOn = false;
     int countInBars = 0;
     Loop loop;
@@ -122,6 +123,7 @@ struct SessionData
     SessionData() { master.id = "master"; master.name = "Master"; master.stereo = true; }
 
     juce::int64 getLength() const;
+    TempoMap getTempoMap() const       { return { tempo, tempoChanges, sampleRate > 0.0 ? sampleRate : 48000.0 }; }
     bool hasAudio() const;             // or MIDI
     /** Gives every clip and plugin an id. */
     void assignIds();
