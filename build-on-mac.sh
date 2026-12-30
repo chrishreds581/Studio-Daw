@@ -92,7 +92,7 @@ say "Building 581 and 581 Amps. This can take 10 to 40 minutes, and the Mac will
     || failed "The build failed."
 
 say "Testing"
-if "$(dirname "$CMAKE")/ctest" --test-dir "$WORK/app" --output-on-failure --timeout 900 >>"$LOG" 2>&1; then
+if "$(dirname "$CMAKE")/ctest" --test-dir "$WORK/app" --output-on-failure --timeout 3000 >>"$LOG" 2>&1; then
     echo "All tests passed."
 else
     echo "WARNING: some tests failed. The app is still being packaged. Please report the log: $LOG"

@@ -239,16 +239,22 @@ private:
     void testFinishedPlugin()
     {
         beginTest ("The finished VST3 loads in a DAW and plays a captured amp exactly like the app");
+        juce::String step;
+        try
+        {
+        step = "  making the rig"; logMessage (step);
         RigProcessor p;
         p.setPlayConfigDetails (2, 2, 48000.0, 512);
         p.loadFactoryRig (1);
         const juce::File examples (SF_NAM_EXAMPLES);
         for (auto [side, file] : { std::pair (0, "wavenet_a1_standard.nam"), std::pair (1, "A2.nam") })
             expect (sf::effects::loadDualAmp (p.getBlocks()[1].slot->getPlugin(), side, examples.getChildFile (file)).wasOk());
+        step = "  preparing the rig"; logMessage (step);
         p.prepareToPlay (48000.0, 512);
         juce::MemoryBlock state, wrapped;
         p.getStateInformation (state);
 
+        step = "  opening the VST3"; logMessage (step);
         juce::VST3PluginFormat format;
         juce::OwnedArray<juce::PluginDescription> found;
         format.findAllTypesForFile (found, SF_AMPS_PATH);
@@ -258,6 +264,7 @@ private:
         const auto plugin = format.createInstanceFromDescription (*found[0], 48000.0, 512, error);
         expect (plugin != nullptr, error);
         if (plugin == nullptr) return;
+        step = "  handing the VST3 the rig"; logMessage (step);
         juce::XmlElement xml ("VST3PluginState");
         xml.createNewChildElement ("IComponent")->addTextElement (state.toBase64Encoding());
         juce::AudioProcessor::copyXmlToBinary (xml, wrapped);
@@ -265,6 +272,7 @@ private:
         plugin->setStateInformation (wrapped.getData(), (int) wrapped.getSize());
         plugin->prepareToPlay (48000.0, 512);
 
+        step = "  playing both"; logMessage (step);
         double wrong = 0, total = 0;
         juce::MidiBuffer midi;
         for (int k = 0; k < 90; ++k)
@@ -280,6 +288,9 @@ private:
         expect (total > 1.0 && 10.0 * std::log10 (juce::jmax (1.0e-20, wrong) / total) < -50.0, juce::String (10.0 * std::log10 (juce::jmax (1.0e-20, wrong) / total), 1) + " dB");
         expectEquals (plugin->getLatencySamples(), p.getLatencySamples());
         plugin->releaseResources();
+        }
+        catch (const std::exception& e) { expect (false, step + ": " + e.what()); }
+        catch (...) { expect (false, step + ": something that is not a C++ error"); }
     }
 };
 static AmpsTests ampsTests;

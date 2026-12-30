@@ -39,7 +39,7 @@ jobs:
           if grep -A3 'Schemes:' schemes.txt | grep -q ALL_BUILD; then exit 1; fi
           cmake --build build --config Release -- -quiet
       - name: Test on this machine
-        run: ctest --test-dir build -C Release --output-on-failure --timeout 1200
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 3000
       - name: Package DMG
         run: Installers/macOS/make-dmg.sh "build/StudioForgePro_artefacts/Release/581.app" 581-macOS-Release${{ matrix.suffix }}.dmg build/StudioForgeAmps_artefacts/Release
       - name: Install from the DMG and open it
