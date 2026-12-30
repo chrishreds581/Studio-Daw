@@ -234,14 +234,14 @@ public:
     {
         const auto panel = getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId);
         g.fillAll (panel);
-        g.setColour (juce::Colours::white);
+        g.setColour (findColour (juce::Label::textColourId));
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
         g.drawText (instrument.getName(), 14, 10, 220, 28, juce::Justification::centredLeft);
         for (auto& [name, area] : boxes)
         {
-            g.setColour (juce::Colours::black.withAlpha (0.25f));
+            g.setColour (juce::Colours::black.withAlpha (0.14f));
             g.fillRoundedRectangle (area.toFloat(), 5.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.65f));
+            g.setColour (findColour (juce::Label::textColourId).withAlpha (0.75f));
             g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
             g.drawText (name, area.reduced (8, 4).removeFromTop (14), juce::Justification::centredLeft);
         }

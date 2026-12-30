@@ -142,7 +142,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto r = getLocalBounds().toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colour (0xff101214));
         g.fillRoundedRectangle (r, 4.0f);
         g.setFont (juce::FontOptions (10.5f));
         const auto yFor = [&] (double db) { return r.getCentreY() - (float) db / 21.0f * r.getHeight() * 0.5f; };

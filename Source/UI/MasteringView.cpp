@@ -66,10 +66,10 @@ MasteringView::MasteringView (PluginUi& p, AudioEngine& e, MasterMonitor& m, juc
     button (resetButton, "Start measuring again", [this] { monitor.reset(); });
     button (exportButton, "Export the finished song", [this] { onExport(); });
     for (auto* b : { &before, &after, &reference })
-        b->setColour (juce::TextButton::buttonOnColourId, colours::accent);
+        look::follow (*b, juce::TextButton::buttonOnColourId, [] { return colours::accent; });
     match.setClickingTogglesState (true);
     match.setToggleState (settings.getBoolValue ("matchLoudness", true), juce::dontSendNotification);
-    match.setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (0.5f));
+    look::follow (match, juce::TextButton::buttonOnColourId, [] { return colours::accent.darker (0.5f); });
 
     int id = 1;
     for (auto& t : targets) target.addItem (t.name, id++);
@@ -80,7 +80,7 @@ MasteringView::MasteringView (PluginUi& p, AudioEngine& e, MasterMonitor& m, juc
 
     TrackControls::setUpFader (fader, juce::Slider::LinearVertical);
     TrackControls::connect (fader, session, "master", "gain");
-    fader.setColour (juce::Slider::trackColourId, colours::accent);
+    look::follow (fader, juce::Slider::trackColourId, [] { return colours::accent; });
     fader.setTooltip ("Master level. It comes after the plugins, so leave it at 0 dB to keep the maximizer's ceiling.");
     for (juce::Component* c : std::initializer_list<juce::Component*> { &rack, &target, &fader, &meter })
         addAndMakeVisible (c);
@@ -202,10 +202,9 @@ void MasteringView::updateGains()
     engine.referenceGain.store (juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, ref)));
 }
 
-void MasteringView::tick (Peaks master)
+void MasteringView::tick()
 {
     updateGains();
-    meter.update (master);
     if (! fader.isMouseButtonDown())
         fader.setValue (session.getLiveValue ("master", "gain"), juce::dontSendNotification);
     repaint();
@@ -257,8 +256,7 @@ void MasteringView::resized()
 
 static void panel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
 {
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (r.toFloat(), 5.0f);
+    look::drawPanel (g, r, colours::panel);
     g.setColour (colours::dimText);
     g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
     g.drawText (title, r.reduced (10, 7).removeFromTop (16), juce::Justification::centredLeft);
@@ -291,7 +289,7 @@ void MasteringView::paintSpectrum (juce::Graphics& g, juce::Rectangle<float> r)
     g.setFont (juce::FontOptions (10.5f));
     for (int hz : { 30, 50, 100, 200, 500, 1000, 2000, 5000, 10000 })
     {
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (colours::text.withAlpha (0.07f));
         g.fillRect (xFor ((float) hz), r.getY(), 1.0f, r.getHeight());
         g.setColour (colours::dimText.withAlpha (0.8f));
         g.drawText (hz >= 1000 ? juce::String (hz / 1000) + "k" : juce::String (hz), juce::Rectangle<float> (xFor ((float) hz) + 3.0f, r.getBottom() - 14.0f, 30.0f, 12.0f), juce::Justification::left);
@@ -349,7 +347,7 @@ void MasteringView::paintStereo (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (colours::field);
     g.fillEllipse (square);
     const auto c = square.getCentre();
-    g.setColour (juce::Colours::white.withAlpha (0.08f));
+    g.setColour (colours::text.withAlpha (0.08f));
     for (float a : { -0.785398f, 0.785398f, 0.0f })
         g.drawLine (juce::Line<float> (c.getPointOnCircumference (size * 0.5f, a), c.getPointOnCircumference (size * 0.5f, a + juce::MathConstants<float>::pi)), 1.0f);
     float loudest = 0.05f;
@@ -376,7 +374,7 @@ void MasteringView::paintHistory (juce::Graphics& g, juce::Rectangle<float> r)
     g.setFont (juce::FontOptions (10.5f));
     for (int v : { -6, -14, -23, -32 })
     {
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.setColour (colours::text.withAlpha (0.07f));
         g.fillRect (r.getX(), yFor ((float) v), r.getWidth(), 1.0f);
         g.setColour (colours::dimText.withAlpha (0.8f));
         g.drawText (juce::String (v), juce::Rectangle<float> (r.getX() + 3.0f, yFor ((float) v) - 12.0f, 30.0f, 12.0f), juce::Justification::left);

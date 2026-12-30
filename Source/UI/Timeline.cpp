@@ -93,22 +93,22 @@ TrackRow::TrackRow (PluginUi& p, ArrangeEditor& e, juce::String trackId, int ind
 {
     name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     plugins.setWantsKeyboardFocus (false);
-    plugins.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    look::follow (plugins, juce::TextButton::buttonOnColourId, [] { return colours::accent; });
     plugins.setTooltip ("Plugins on this track");
     plugins.onClick = [this] { pluginUi.showTrackMenu (id, plugins); };
     addAndMakeVisible (plugins);
     automation.setClickingTogglesState (true);
     automation.setWantsKeyboardFocus (false);
-    automation.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    look::follow (automation, juce::TextButton::buttonOnColourId, [] { return colours::accent; });
     automation.setTooltip ("Show automation. Click the line to add a point, drag to move it, right-click to remove it.");
     automation.onClick = [this] { session.editTrack (id, [this] (TrackData& t) { t.shownLane = automation.getToggleState() ? "gain" : ""; }); };
     addAndMakeVisible (automation);
     laneChooser.setWantsKeyboardFocus (false);
     laneChooser.setTooltip ("What the line controls");
-    laneChooser.setColour (juce::TextButton::buttonColourId, colours::field);
+    look::follow (laneChooser, juce::TextButton::buttonColourId, [] { return colours::field; });
     laneChooser.onClick = [this]
     {
-        lanes::menu (session, id, shownLane(), [&s = session, trackId = id] (const juce::String& target) { s.editTrack (trackId, [&] (TrackData& t) { t.shownLane = target; }); })
+        lanes::menu (session, id, shownLane(), [&s = session, track = id] (const juce::String& target) { s.editTrack (track, [&] (TrackData& t) { t.shownLane = target; }); })
             .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (laneChooser));
     };
     addChildComponent (laneChooser);
@@ -158,7 +158,7 @@ void TrackRow::paintClip (juce::Graphics& g, const TrackData& t, const ClipData&
 
     const bool missing = ! c.isMidi() && session.getMissingFiles().contains (c.file), selected = editor.getSelection().count (c.id) != 0;
     const auto base = missing ? juce::Colour (0xff6a3a3d) : t.mute ? colour.withMultipliedSaturation (0.15f).darker (0.5f) : colour;
-    g.setColour (base.withMultipliedBrightness (0.5f));
+    g.setGradientFill ({ base.withMultipliedBrightness (0.58f), 0, r.getY(), base.withMultipliedBrightness (0.40f), 0, r.getBottom(), false });
     g.fillRoundedRectangle (r, 3.0f);
     {
         juce::Graphics::ScopedSaveState title (g);
@@ -201,7 +201,10 @@ void TrackRow::paintClip (juce::Graphics& g, const TrackData& t, const ClipData&
             from = (double) (c.sourceOffset + c.length) / rate - (visible.getRight() - r.getX()) / pixels;
             g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, visible.getCentreX(), 0.0f));
         }
-        g.setColour (base.brighter (0.75f));
+        // Brightest at the peaks
+        juce::ColourGradient ink (base.brighter (1.3f), 0, visible.getY(), base.brighter (1.3f), 0, visible.getBottom(), false);
+        ink.addColour (0.5, base.brighter (0.45f));
+        g.setGradientFill (ink);
         thumb.drawChannels (g, visible.toNearestInt(), from, from + visible.getWidth() / pixels, juce::Decibels::decibelsToGain (c.gainDb));
     }
 
@@ -241,8 +244,7 @@ void TrackRow::paint (juce::Graphics& g)
         return;
 
     auto header = getLocalBounds().removeFromLeft (headerWidth).withTrimmedBottom (1);
-    g.setColour (t->arm ? colours::panelLight : colours::panel);
-    g.fillRect (header);
+    look::drawPanel (g, header, t->arm ? colours::panel.interpolatedWith (colours::record, 0.16f) : colours::panel);
     auto tab = header.removeFromLeft (26);
     g.setColour (colour);
     g.fillRect (tab);
@@ -257,7 +259,7 @@ void TrackRow::paint (juce::Graphics& g)
     forEachGridLine (view, session.getGrid(), (float) lane.getWidth(), [&] (float x, juce::int64, int beat, bool)
     {
         if (x < 0.0f) return;
-        g.setColour (juce::Colours::white.withAlpha (beat == 0 ? 0.09f : 0.035f));
+        g.setColour (colours::text.withAlpha (beat == 0 ? 0.09f : 0.035f));
         g.fillRect ((float) headerWidth + x, 0.0f, 1.0f, (float) getHeight());
     });
 

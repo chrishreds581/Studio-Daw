@@ -16,13 +16,13 @@ struct ClipData
 {
     juce::String file;                 // audio: relative to the session's Audio folder. Empty for MIDI
     juce::int64 start = 0, sourceOffset = 0, length = 0;
-    juce::String id;
+    juce::String id {};
     juce::int64 fileLength = 0;        // how far an audio clip can be trimmed out
     float gainDb = 0.0f;
     juce::int64 fadeIn = 0, fadeOut = 0;
     bool reversed = false;
-    juce::String name;                 // empty: use the file's
-    std::vector<NoteData> notes;
+    juce::String name {};              // empty: use the file's
+    std::vector<NoteData> notes {};
 
     bool isMidi() const noexcept       { return file.isEmpty(); }
     juce::int64 getEnd() const noexcept { return start + length; }
@@ -35,7 +35,7 @@ struct InsertData
     juce::String plugin;               // juce::PluginDescription as XML
     juce::String state;                // the plugin's own settings, base64
     bool bypassed = false;
-    juce::String id;
+    juce::String id {};
 };
 
 /** A copy of a track's sound going to a bus as well as to its main output. */

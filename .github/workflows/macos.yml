@@ -34,6 +34,9 @@ jobs:
         run: |
           uname -m && sw_vers && xcodebuild -version
           cmake -B build -G Xcode "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=${{ matrix.target }}
+          (cd build && xcodebuild -list) | tee schemes.txt
+          grep -A3 'Schemes:' schemes.txt | grep -q StudioForgePro      # what people see first in Xcode
+          ! grep -A3 'Schemes:' schemes.txt | grep -q ALL_BUILD
           cmake --build build --config Release -- -quiet
       - name: Test on this machine
         run: ctest --test-dir build -C Release --output-on-failure --timeout 600

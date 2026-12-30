@@ -114,6 +114,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     button (saveAsButton,   "Save a copy with its audio in a new folder", [this] { saveAs(); });
     button (exportButton,   "Export the song or its stems as WAV, AIFF, FLAC or MP3", [this] { exportMix(); });
     button (audioButton,    "Choose the audio interface, sample rate and buffer size", [this] { showAudioSettings(); });
+    button (lookButton,     "Themes, colours and interface size", [this] { showThemes(); });
     button (pluginsButton,  "Find VST3 plugins and see any that failed", [this] { pluginUi.showScanPanel (this); });
     button (consoleButton,  "Show or hide the console", [this]
     {
@@ -156,7 +157,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     tempo.setTooltip ("Tempo in beats per minute. Click to change.");
     tempo.setJustificationType (juce::Justification::centred);
     tempo.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    tempo.setColour (juce::Label::backgroundColourId, colours::field);
+    look::follow (tempo, juce::Label::backgroundColourId, [] { return colours::field; });
     tempo.onTextChange = [this]
     {
         auto t = session.getData().tempo;
@@ -199,39 +200,27 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     button (playButton,     "Play (Space)", [this] { togglePlay(); });
     button (recordButton,   "Record onto armed tracks (R)", [this] { toggleRecord(); });
 
-    juce::Path path;
-    path.addRectangle (0, 0, 3, 20);
-    path.addTriangle (20, 0, 20, 20, 4, 10);
-    const auto symbol = colours::text.darker (0.25f);
-    setIcon (rewind, path, symbol, symbol);
-    path.clear();
-    path.addRectangle (0, 0, 20, 20);
-    setIcon (stopButton, path, symbol, symbol);
-    path.clear();
-    path.addTriangle (0, 0, 0, 20, 18, 10);
-    setIcon (playButton, path, symbol, colours::accent.brighter (0.5f));
-    path.clear();
-    path.addEllipse (0, 0, 20, 20);
-    setIcon (recordButton, path, colours::record, colours::text);
-    recordButton.setColour (juce::TextButton::buttonOnColourId, colours::record);
+    updateIcons();
+    look::broadcaster().addChangeListener (this);
+    look::follow (recordButton, juce::TextButton::buttonOnColourId, [] { return colours::record; });
     for (auto* b : { &rewind, &stopButton, &playButton, &recordButton, &moveButton })
-        b->setColour (juce::TextButton::buttonColourId, colours::lane);
-    playButton.setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (1.6f));
+        look::follow (*b, juce::TextButton::buttonColourId, [] { return colours::lane; });
+    look::follow (playButton, juce::TextButton::buttonOnColourId, [] { return colours::accent.darker (1.6f); });
 
     clock.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 19.0f, juce::Font::bold));
-    clock.setColour (juce::Label::textColourId, colours::text);
-    clock.setColour (juce::Label::backgroundColourId, colours::field);
+    look::follow (clock, juce::Label::textColourId, [] { return colours::text; });
+    look::follow (clock, juce::Label::backgroundColourId, [] { return colours::field; });
     clock.setJustificationType (juce::Justification::centred);
     for (auto* l : { &deviceLabel, &statsLabel })
     {
         l->setFont (juce::FontOptions (11.5f));
-        l->setColour (juce::Label::textColourId, colours::dimText);
+        look::follow (*l, juce::Label::textColourId, [] { return colours::dimText; });
         l->setMinimumHorizontalScale (0.8f);
     }
     titleLabel.setFont (juce::FontOptions (13.5f, juce::Font::bold));
     titleLabel.setJustificationType (juce::Justification::centred);
     emptyLabel.setText ("Click + Audio to record a guitar or microphone, or + Instrument to play a synth or drums. You can also drop audio and MIDI files here.", juce::dontSendNotification);
-    emptyLabel.setColour (juce::Label::textColourId, colours::dimText);
+    look::follow (emptyLabel, juce::Label::textColourId, [] { return colours::dimText; });
     emptyLabel.setJustificationType (juce::Justification::centred);
 
     ruler.onSeek = [this] (juce::int64 position) { seek (position); };
@@ -260,7 +249,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
 
     page = (Page) juce::jlimit (0, 2, settings.getIntValue ("page", 0));
     setSize (1280, 760);
-    startTimerHz (30);
+    startTimerHz (meterRate);
 
     juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [safe = juce::Component::SafePointer<MainComponent> (this)] (bool)
     {
@@ -279,6 +268,8 @@ MainComponent::~MainComponent()
     stopTimer();
     keyboardWindow.reset();
     tunerWindow.reset();
+    themeWindow.reset();
+    look::broadcaster().removeChangeListener (this);
     devices.getManager().removeMidiInputDeviceCallback ({}, &engine.getMidiInput());
     session.removeChangeListener (this);
     devices.removeChangeListener (this);
@@ -664,6 +655,54 @@ void MainComponent::showKeyboard()
     keyboardWindow->toFront (true);
 }
 
+void MainComponent::updateIcons()
+{
+    juce::Path path;
+    path.addRectangle (0, 0, 3, 20);
+    path.addTriangle (20, 0, 20, 20, 4, 10);
+    const auto symbol = colours::text.darker (0.25f);
+    setIcon (rewind, path, symbol, symbol);
+    path.clear();
+    path.addRectangle (0, 0, 20, 20);
+    setIcon (stopButton, path, symbol, symbol);
+    path.clear();
+    path.addTriangle (0, 0, 0, 20, 18, 10);
+    setIcon (playButton, path, symbol, colours::accent.brighter (0.5f));
+    path.clear();
+    path.addEllipse (0, 0, 20, 20);
+    setIcon (recordButton, path, colours::record, colours::text);
+}
+
+void MainComponent::showThemes()
+{
+    class Window final : public juce::DocumentWindow
+    {
+    public:
+        explicit Window (MainComponent& m) : DocumentWindow ("Look", colours::panel, closeButton), main (m)
+        {
+            setUsingNativeTitleBar (true);
+            auto* panel = new ThemePanel (m.settings);
+            panel->onProblem = [&m] (const juce::Result& r) { m.report (r); };
+            setContentOwned (panel, true);
+            centreAroundComponent (&m, getWidth(), getHeight());
+            setAlwaysOnTop (true);
+        }
+        void closeButtonPressed() override { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (&main)] { if (safe != nullptr) safe->themeWindow.reset(); }); }
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k != juce::KeyPress::escapeKey) return main.keyPressed (k);
+            closeButtonPressed();
+            return true;
+        }
+    private:
+        MainComponent& main;
+    };
+    if (themeWindow != nullptr)
+        return themeWindow.reset();
+    themeWindow = std::make_unique<Window> (*this);
+    themeWindow->setVisible (true);
+}
+
 void MainComponent::showTuner()
 {
     /** Closing it stops the listening and lifts the mute. */
@@ -799,6 +838,12 @@ void MainComponent::moveTransport()
 //==============================================================================
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &look::broadcaster())
+    {
+        updateIcons();
+        resized();
+    }
+
     if (source == &devices)
     {
         if (devices.getStatus() == DeviceController::Status::running)
@@ -871,8 +916,33 @@ void MainComponent::rebuildRows()
     resized();
 }
 
+void MainComponent::showLevels()
+{
+    std::map<juce::String, Peaks> levels;
+    for (auto& t : session.getData().tracks)
+        if (auto* runtime = session.getRuntime (t.id))
+        {
+            // While armed, show what will be recorded; otherwise, what is heard.
+            const auto in = Peaks::take (runtime->inputMeter), out = Peaks::take (runtime->outputMeter);
+            levels[t.id] = t.records() && ! t.isInstrument ? in : out;
+        }
+    for (auto& r : rows)
+        if (const auto it = levels.find (r->getTrackId()); it != levels.end())
+            r->showLevels (it->second);
+    masterLevels = Peaks::take (engine.masterMeter);
+    masterMeter.update (masterLevels);
+    if (console.isVisible())
+        console.showLevels (levels, masterLevels);
+    if (page == Page::master)
+        mastering.showLevel (masterLevels);
+}
+
 void MainComponent::timerCallback()
 {
+    // Meters move every frame; everything else every other one.
+    if ((frame = ! frame))
+        return showLevels();
+
     session.poll();
     pluginUi.update();
     if (const auto w = session.takeWarning(); w.isNotEmpty())
@@ -912,30 +982,17 @@ void MainComponent::timerCallback()
         ruler.repaint();
     }
 
-    std::map<juce::String, Peaks> levels;
     for (auto& r : rows)
     {
-        Peaks shown;
-        const auto* t = session.getTrack (r->getTrackId());
-        if (auto* runtime = session.getRuntime (r->getTrackId()); runtime != nullptr && t != nullptr)
-        {
-            // While armed, show what will be recorded; otherwise, what is heard.
-            const auto in = Peaks::take (runtime->inputMeter), out = Peaks::take (runtime->outputMeter);
-            shown = t->records() && ! t->isInstrument ? in : out;
-        }
-        levels[r->getTrackId()] = shown;
         r->followAutomation();
-        r->showLevels (shown);
         r->tick (playhead);
     }
-    const auto masterLevels = Peaks::take (engine.masterMeter);
-    masterMeter.update (masterLevels);
-    console.showLevels (levels, masterLevels);
     if (console.isVisible())
         console.followAutomation();
+    showLevels();
     monitor.update (engine);
     if (page == Page::master)
-        mastering.tick (masterLevels);
+        mastering.tick();
 
     if (ticks % 60 == 0)
         enableNewMidiInputs();
@@ -962,12 +1019,12 @@ void MainComponent::timerCallback()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
-    g.setColour (colours::panel);
-    g.fillRect (0, 0, getWidth(), toolbarHeight - 2);
+    look::drawPanel (g, getLocalBounds().withHeight (toolbarHeight - 2), colours::panel);
     if (page == Page::arrange)
-        g.fillRect (0, ruler.getY(), TrackRow::headerWidth, 28);
-    g.setColour (colours::panelLight);
-    g.fillRect (transportArea);
+        look::drawPanel (g, { 0, ruler.getY(), TrackRow::headerWidth, 28 }, colours::panel);
+    look::drawPanel (g, transportArea, colours::panelLight);
+    // The clock is a display let into the panel
+    look::drawWell (g, clock.getBounds().toFloat().expanded (2.0f), colours::field, 4.0f);
 }
 
 void MainComponent::resized()
@@ -983,9 +1040,12 @@ void MainComponent::resized()
     }
     audioButton.setBounds (top.removeFromRight (112));
     top.removeFromRight (3);
-    pluginsButton.setBounds (top.removeFromRight (70));
+    pluginsButton.setBounds (top.removeFromRight (62));
     top.removeFromRight (3);
-    consoleButton.setBounds (top.removeFromRight (76));
+    lookButton.setBounds (top.removeFromRight (50));
+    top.removeFromRight (3);
+    if (page == Page::arrange)
+        consoleButton.setBounds (top.removeFromRight (76));
     top.removeFromLeft (14);
     arrangeTab.setBounds (top.removeFromLeft (70));
     mixTab.setBounds (top.removeFromLeft (48));
@@ -1013,6 +1073,7 @@ void MainComponent::resized()
     top.removeFromLeft (page == Page::mix ? 2 : 8);
     addBusButton.setBounds (top.removeFromLeft (54));
     titleLabel.setBounds (top);
+    titleLabel.setVisible (top.getWidth() >= 60);          // the window title shows it too
 
     // Transport, along the top or bottom
     const bool onTop = isTransportOnTop();

@@ -39,6 +39,7 @@ FetchContent_Declare(LAME
     SOURCE_SUBDIR none)
 FetchContent_MakeAvailable(LAME)
 file(GLOB SF_LAME_SOURCES "${lame_SOURCE_DIR}/libmp3lame/*.c")
+list(FILTER SF_LAME_SOURCES EXCLUDE REGEX "mpglib_interface")     # decoding, which JUCE does instead
 add_library(sf_lame STATIC ${SF_LAME_SOURCES})
 target_include_directories(sf_lame PUBLIC "${lame_SOURCE_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/Export/lame" "${lame_SOURCE_DIR}/libmp3lame" "${lame_SOURCE_DIR}/mpglib")
@@ -101,6 +102,7 @@ juce_add_gui_app(StudioForgePro
 
 target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/Themes/StudioLookAndFeel.cpp
+    Source/Themes/Theme.cpp
     Source/UI/ArrangeEditor.cpp
     Source/UI/ExportPanel.cpp
     Source/UI/Main.cpp
@@ -109,6 +111,7 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/UI/MixerUi.cpp
     Source/UI/PianoRoll.cpp
     Source/UI/PluginUi.cpp
+    Source/UI/ThemePanel.cpp
     Source/UI/Timeline.cpp
     Source/UI/TrackControls.cpp
     Source/UI/TunerWindow.cpp)
@@ -118,10 +121,13 @@ target_link_libraries(StudioForgePro
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
+# In Xcode, offer the app itself, at full speed, instead of a list of every internal target.
+set_target_properties(StudioForgePro PROPERTIES XCODE_GENERATE_SCHEME ON XCODE_SCHEME_LAUNCH_CONFIGURATION Release)
+
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
@@ -140,6 +146,7 @@ foreach(plugin TestDelay TestCrash)
     juce_add_plugin(SF${plugin}
         PRODUCT_NAME "SF${plugin}"
         COMPANY_NAME "SF Tests"
+        BUNDLE_ID com.studioforge.tests.SF${plugin}
         PLUGIN_MANUFACTURER_CODE Sftt
         PLUGIN_CODE ${SF_CODE_${plugin}}
         FORMATS VST3
@@ -158,5 +165,5 @@ add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
     set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/ExportPanel.cpp Source/UI/MasteringView.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
-        Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
+        Source/Themes/StudioLookAndFeel.cpp Source/Themes/Theme.cpp Source/UI/ThemePanel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

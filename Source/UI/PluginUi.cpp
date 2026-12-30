@@ -53,9 +53,9 @@ public:
         manage.onClick = [this] { ui.showScanPanel (nullptr); };
         list.setModel (this);
         list.setRowHeight (24);
-        list.setColour (juce::ListBox::backgroundColourId, colours::field);
+        look::follow (list, juce::ListBox::backgroundColourId, [] { return colours::field; });
         status.setFont (juce::FontOptions (12.0f));
-        status.setColour (juce::Label::textColourId, colours::dimText);
+        look::follow (status, juce::Label::textColourId, [] { return colours::dimText; });
 
         for (juce::Component* c : std::initializer_list<juce::Component*> { &search, &category, &manage, &list, &status })
             addAndMakeVisible (c);
@@ -233,7 +233,7 @@ public:
         };
         details.setMultiLine (true);
         details.setReadOnly (true);
-        details.setColour (juce::TextEditor::backgroundColourId, colours::field);
+        look::follow (details, juce::TextEditor::backgroundColourId, [] { return colours::field; });
 
         for (juce::Component* c : std::initializer_list<juce::Component*> { &status, &bar, &scanNew, &scanAll, &retry, &folder, &details })
             addAndMakeVisible (c);

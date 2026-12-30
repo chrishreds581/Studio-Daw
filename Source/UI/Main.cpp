@@ -19,6 +19,7 @@ public:
         properties.setStorageParameters (o);
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+        sf::ThemePanel::restore (*properties.getUserSettings());
         window = std::make_unique<Window> (*properties.getUserSettings());
         openFromCommandLine (commandLine);
     }
@@ -26,6 +27,7 @@ public:
     void shutdown() override
     {
         window.reset();
+        sf::look::release();
         properties.closeFiles();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }

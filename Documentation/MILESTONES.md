@@ -12,7 +12,7 @@ A feature is listed as done only when it is implemented and tested.
 | 6 | Virtual instruments | Synth, electric piano, drums and a one-sound sampler done; piano, multi-sampling and SoundFonts still to come |
 | 7 | Guitar environment | Tuner, bass rig, and studio EQs and compressors done and tested; guitar amps, cabinets, pedalboard and one-step reamping were set aside for now |
 | 8 | Mastering | Done and tested; see what is missing below |
-| 9 | Graphics and themes | Not started, apart from the default theme |
+| 9 | Graphics and themes | Done and tested; see what is missing below |
 | 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
 
 ## Known limits of plugin hosting
@@ -24,6 +24,13 @@ A feature is listed as done only when it is implemented and tested.
 - Bypassed plugins keep running, so that switching them is smooth. They still use CPU.
 
 - Moves made in a plugin's own window aren't recorded as automation. Draw them instead; the setting you last moved is at the top of the plugin's list.
+
+## Known limits of graphics and themes
+
+- Panels, wood, knobs and faders are drawn by the program, not photographed. They stay sharp on Retina and 4K screens.
+- Interface sizes that wouldn't fit your main screen are greyed out.
+- VST3 plugins keep their own look. The spectrum and curve displays in 581's own effects stay dark in every theme.
+- Themes have been looked at on Linux. How they look on macOS and Windows, on real Retina and 4K screens, still needs checking.
 
 ## Known limits of the mixer
 

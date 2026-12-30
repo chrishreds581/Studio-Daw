@@ -65,6 +65,12 @@ Solo works on connections, not channels: a path is open if it carries something 
 
 **Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing. Every chosen format is written in the same pass. Stems are further passes with other connections closed, each after a silence long enough for reverbs to empty.
 
+## Themes
+
+`sf::colours` holds the colours in use and `sf::look` the materials. Components read them while painting, so applying a theme is one repaint. Colours that JUCE stores inside a component are registered with `look::follow`, which sets them again when the theme changes. Textures are generated once per theme at twice their drawn size, and a VU meter's card once per size. Meters run at 60 frames a second and repaint only when something visible moved.
+
+The audio thread only stores a peak and a running average per channel. It knows nothing about drawing.
+
 ## Plugins
 
 `PluginHost` finds and loads VST3 files. Each file is inspected by a second copy of the app that exits afterwards, so a plugin that crashes or hangs is listed as failed and nothing else is affected.

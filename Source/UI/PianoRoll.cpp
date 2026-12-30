@@ -10,7 +10,7 @@ PianoRoll::PianoRoll (SessionController& s, MidiInputQueue& q) : session (s), in
     title.setFont (juce::FontOptions (13.5f, juce::Font::bold));
     hint.setText ("Click to add  |  Drag to move  |  Right edge: length  |  Right-click: delete  |  Shift-drag: select  |  Up/Down: transpose", juce::dontSendNotification);
     hint.setFont (juce::FontOptions (11.5f));
-    hint.setColour (juce::Label::textColourId, colours::dimText);
+    look::follow (hint, juce::Label::textColourId, [] { return colours::dimText; });
     hint.setMinimumHorizontalScale (0.75f);
     quantizeButton.onClick = [this] { quantize(); };
     closeButton.onClick = [this] { juce::NullCheckedInvocation::invoke (onClose); };
@@ -457,7 +457,7 @@ void PianoRoll::paint (juce::Graphics& g)
         {
             const double q = (double) i * s;
             const bool onBar = std::abs (q / bar - std::round (q / bar)) < 1.0e-6, onBeat = std::abs (q / beat - std::round (q / beat)) < 1.0e-6;
-            g.setColour (juce::Colours::white.withAlpha (onBar ? 0.22f : onBeat ? 0.10f : 0.04f));
+            g.setColour (colours::text.withAlpha (onBar ? 0.22f : onBeat ? 0.10f : 0.04f));
             g.fillRect (toX (q - origin()), (float) grid.getY(), 1.0f, (float) grid.getHeight());
         }
 

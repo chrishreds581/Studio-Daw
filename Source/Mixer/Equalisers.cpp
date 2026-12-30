@@ -329,12 +329,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
-        g.setColour (juce::Colours::white);
+        g.setColour (findColour (juce::Label::textColourId));
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
         g.drawText (eq.getName(), 14, 8, 200, 28, juce::Justification::centredLeft);
 
         const auto r = graph();
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.setColour (juce::Colour (0xff101214));
         g.fillRoundedRectangle (r, 4.0f);
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (r.toNearestInt());
@@ -527,7 +527,7 @@ private:
         for (int b = 0; b < numBands; ++b)
         {
             auto& t = tabs[(size_t) b];
-            t.setColour (juce::TextButton::buttonColourId, eq.getBand (b).on ? tint (b).withMultipliedBrightness (b == selected ? 0.75f : 0.45f) : juce::Colour (0xff2a2d32).brighter (b == selected ? 0.25f : 0.0f));
+            t.setColour (juce::TextButton::buttonColourId, eq.getBand (b).on ? tint (b).withMultipliedBrightness (b == selected ? 0.75f : 0.45f) : findColour (juce::TextButton::buttonColourId).brighter (b == selected ? 0.25f : 0.0f));
         }
 
         if (eq.readSpectrum (work.data()))

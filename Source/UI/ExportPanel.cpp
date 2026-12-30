@@ -7,7 +7,7 @@ ExportPanel::ExportPanel (SessionController& s, juce::PropertiesFile& p, std::fu
 {
     name.setText (session.getFile().getFileNameWithoutExtension(), juce::dontSendNotification);
     name.setEditable (true);
-    name.setColour (juce::Label::backgroundColourId, colours::field);
+    look::follow (name, juce::Label::backgroundColourId, [] { return colours::field; });
     addAndMakeVisible (name);
 
     const auto chosen = juce::StringArray::fromTokens (settings.getValue ("exportFormats", "WAV 24-bit"), "|", {});
@@ -26,7 +26,7 @@ ExportPanel::ExportPanel (SessionController& s, juce::PropertiesFile& p, std::fu
     for (auto* b : { &mix, &tracks, &groups, &through }) addAndMakeVisible (b);
     for (auto& f : formats) { f->onClick = [this] { updateButton(); }; addAndMakeVisible (*f); }
 
-    go.setColour (juce::TextButton::buttonColourId, colours::accent.darker (0.3f));
+    look::follow (go, juce::TextButton::buttonColourId, [] { return colours::accent.darker (0.3f); });
     go.onClick = [this]
     {
         juce::StringArray names;

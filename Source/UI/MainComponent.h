@@ -2,6 +2,7 @@
 #include "PianoRoll.h"
 #include "ExportPanel.h"
 #include "MasteringView.h"
+#include "ThemePanel.h"
 #include "Timeline.h"
 #include "TunerWindow.h"
 #include "../AudioEngine/DeviceController.h"
@@ -33,6 +34,7 @@ public:
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
+    void showLevels();
     void scrollBarMoved (juce::ScrollBar*, double newStart) override;
 
     void newSession();
@@ -51,6 +53,8 @@ private:
     void importFiles (const juce::Array<juce::File>&, const juce::String& trackId, juce::int64 position);
     void showKeyboard();
     void showTuner();
+    void showThemes();
+    void updateIcons();
     void updateTuner();
     void enableNewMidiInputs();
     void zoom (double factor, double anchorSeconds);
@@ -79,7 +83,7 @@ private:
     ArrangeEditor editor { session, view };
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, masterTab { "Master" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, lookButton { "Look" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, masterTab { "Master" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
                      undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" }, tunerButton { "Tuner" },
                      clickButton { "Click" }, countButton { "Count-in" }, loopButton { "Loop" };
     juce::ComboBox snapBox, signature;
@@ -104,9 +108,11 @@ private:
     juce::StringArray inputNames;
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
-    std::unique_ptr<juce::DocumentWindow> keyboardWindow, tunerWindow;
+    std::unique_ptr<juce::DocumentWindow> keyboardWindow, tunerWindow, themeWindow;
     juce::StringArray seenMidiInputs;
     int ticks = 0;
+    bool frame = false;
+    Peaks masterLevels;
     Page page = Page::arrange;
     MasterMonitor monitor;
     juce::Rectangle<int> transportArea;

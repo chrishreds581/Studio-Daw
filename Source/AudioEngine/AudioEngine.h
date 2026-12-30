@@ -82,11 +82,11 @@ public:
     {
         std::shared_ptr<TrackRuntime>  track;
         std::shared_ptr<RecordingTake> take;     // null unless this track is recording
-        std::shared_ptr<const InsertChain> inserts;   // may be null
-        std::shared_ptr<PluginSlot> instrument;       // instrument tracks only, with their notes
-        std::shared_ptr<const MidiSequence> midi;
-        std::vector<Route> routes;                    // where the output goes; none means nowhere
-        std::shared_ptr<const TrackCurves> curves;    // automation; may be null
+        std::shared_ptr<const InsertChain> inserts {};   // may be null
+        std::shared_ptr<PluginSlot> instrument {};       // instrument tracks only, with their notes
+        std::shared_ptr<const MidiSequence> midi {};
+        std::vector<Route> routes {};                    // where the output goes; none means nowhere
+        std::shared_ptr<const TrackCurves> curves {};    // automation; may be null
         bool isBus = false;
         int downstream = 0;                           // latency after this track's fader
 

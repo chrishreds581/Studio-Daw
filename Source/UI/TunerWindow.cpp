@@ -23,7 +23,7 @@ TunerPanel::TunerPanel (AudioEngine& e, juce::PropertiesFile& s) : engine (e), s
     reference.onValueChange = [this] { settings.setValue ("tunerReference", reference.getValue()); };
     reference.setDoubleClickReturnValue (true, 440.0);
     mute.setClickingTogglesState (true);
-    mute.setColour (juce::TextButton::buttonOnColourId, colours::mute);
+    look::follow (mute, juce::TextButton::buttonOnColourId, [] { return colours::mute; });
     mute.setTooltip ("Silences everything 581 plays while you tune");
     mute.onClick = [this] { engine.tuner.muteOutput.store (mute.getToggleState()); };
     for (juce::Component* c : std::initializer_list<juce::Component*> { &input, &tuning, &reference, &mute })

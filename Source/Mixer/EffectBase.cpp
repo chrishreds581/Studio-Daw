@@ -92,7 +92,7 @@ void HistoryDisplay::timerCallback()
 void HistoryDisplay::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.4f));
+    g.setColour (juce::Colour (0xff101214));
     g.fillRoundedRectangle (r, 4.0f);
     for (int db : { 6, 12, 18 })
     {

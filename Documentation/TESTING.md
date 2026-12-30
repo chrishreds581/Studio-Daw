@@ -30,10 +30,12 @@
 | Mastering effects | The multiband is flat when idle and at any mix; the imager never changes the mono sum; the maximizer holds true peaks under its ceiling with noise, square waves and worst-case tones |
 | Reference | Plays in step with the song to the sample, and never reaches an export |
 | Export | All nine formats are read back and measured at three sample rates; stems add up to the mix |
+| Themes | Text in every built-in theme is readable against its background; theme files come back exactly and damaged ones are refused or corrected; applying a theme reaches everything on screen |
+| Meters | VU needles read 0 at -18 dBFS and take 0.3 s to get there; level meters hold and release peaks; 32 channels of meters are timed |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer` or `Mastering` runs one group.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering` or `Themes` runs one group.
 
 ## What this can't show
 

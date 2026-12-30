@@ -4,7 +4,7 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching or guitar amp simulator yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has five themes, and a designer for your own. It has no time-stretching or guitar amp simulator yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
@@ -34,6 +34,7 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - A transport bar you can keep at the top or bottom
 - Recovery when an interface is unplugged, and recovery of takes after a crash
 - A **Master** page (F4): loudness in LUFS, true peak, spectrum, stereo picture, and a finished song to compare with at matched loudness
+- Five themes and a designer for your own, on the **Look** button: colours, panel material, fader caps, knobs, LED or smooth meters, VU meters, wood, channel width, and an interface size from 80% to 200%
 - 581 Multiband, Imager and Maximizer for the master
 - Sessions that save, reopen and copy with their audio
 - Export to WAV, AIFF, FLAC and MP3, several at once, as a whole song or as stems
@@ -90,6 +91,12 @@ To automate a fader, press **W** on the channel, press play and move it. Press *
 4. Click **Export**, tick the formats you want, and choose stems too if someone else is mixing.
 
 ![The Master page](Documentation/Images/master.png)
+
+## Change the look
+
+Click **Look** and pick a theme. Change any colour or option and it becomes **My Theme**, which 581 remembers. **Save Theme As** makes a file you can share.
+
+![Four of the themes](Documentation/Images/themes.png)
 
 ## Bass and tuning
 

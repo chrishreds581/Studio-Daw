@@ -32,7 +32,7 @@ void TrackControls::setUpWriteButton (juce::TextButton& b, SessionController& se
 {
     b.setClickingTogglesState (true);
     b.setWantsKeyboardFocus (false);
-    b.setColour (juce::TextButton::buttonOnColourId, colours::record.darker (0.3f));
+    look::follow (b, juce::TextButton::buttonOnColourId, [] { return colours::record.darker (0.3f); });
     b.setTooltip ("Write automation: moves you make while playing are recorded and played back");
     b.onClick = [&b, &session, id] { session.editTrack (id, [&] (TrackData& t) { t.writeAutomation = b.getToggleState(); }); };
 }
@@ -46,17 +46,17 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     name.addMouseListener (this, false);
     name.onTextChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.name = name.getText(); }, "Rename"); };
 
-    const auto toggle = [this] (juce::TextButton& b, juce::Colour on, const char* tip, bool TrackData::* member)
+    const auto toggle = [this] (juce::TextButton& b, look::Pick on, const char* tip, bool TrackData::* member)
     {
         b.setClickingTogglesState (true);
         b.setWantsKeyboardFocus (false);
-        b.setColour (juce::TextButton::buttonOnColourId, on);
+        look::follow (b, juce::TextButton::buttonOnColourId, on);
         b.setTooltip (tip);
         b.onClick = [this, &b, member] { session.editTrack (id, [&] (TrackData& t) { t.*member = b.getToggleState(); }); };
         addAndMakeVisible (b);
     };
 
-    toggle (mute,    colours::mute,    "Mute", &TrackData::mute);
+    toggle (mute,    [] { return colours::mute; },    "Mute", &TrackData::mute);
     mute.onClick = [this]
     {
         const auto* t = session.getTrack (id);
@@ -70,9 +70,9 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     };
     setUpWriteButton (write, session, id);
     addChildComponent (write);
-    toggle (solo,    colours::solo,    "Solo", &TrackData::solo);
-    toggle (arm,     colours::record,  "Record arm", &TrackData::arm);
-    toggle (monitor, colours::monitor, "Input monitoring. Use headphones to avoid feedback.", &TrackData::monitor);
+    toggle (solo,    [] { return colours::solo; },    "Solo", &TrackData::solo);
+    toggle (arm,     [] { return colours::record; },  "Record arm", &TrackData::arm);
+    toggle (monitor, [] { return colours::monitor; }, "Input monitoring. Use headphones to avoid feedback.", &TrackData::monitor);
 
     input.setTooltip ("Recording input");
     input.setWantsKeyboardFocus (false);
@@ -109,7 +109,7 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     for (juce::Component* c : std::initializer_list<juce::Component*> { &name, &input, &gain, &meter })
         addAndMakeVisible (c);
     instrument.setWantsKeyboardFocus (false);
-    instrument.setColour (juce::TextButton::buttonColourId, colours::field);
+    look::follow (instrument, juce::TextButton::buttonColourId, [] { return colours::field; });
     instrument.setTooltip ("Open the instrument");
     instrument.onClick = [this] { pluginUi.openInstrument (id); };
     addChildComponent (instrument);
@@ -279,18 +279,19 @@ ChannelStrip::ChannelStrip (PluginUi& p, juce::String trackId, int index)
 {
     addAndMakeVisible (rack);
     addAndMakeVisible (sends);
+    addChildComponent (vu);
     output.setWantsKeyboardFocus (false);
     output.setTooltip ("Where this channel goes");
-    output.setColour (juce::TextButton::buttonColourId, colours::field);
+    look::follow (output, juce::TextButton::buttonColourId, [] { return colours::field; });
     output.onClick = [this]
     {
         const auto* t = session.getTrack (id);
         if (t == nullptr) return;
         juce::PopupMenu m;
-        m.addItem ("Master", true, t->output.isEmpty(), [&s = session, trackId = id] { s.setOutput (trackId, {}); });
-        addBusItems (m, session, id, t->output, [&u = pluginUi, trackId = id] (const juce::String& bus)
+        m.addItem ("Master", true, t->output.isEmpty(), [&s = session, track = id] { s.setOutput (track, {}); });
+        addBusItems (m, session, id, t->output, [&u = pluginUi, track = id] (const juce::String& bus)
         {
-            if (const auto r = u.session.setOutput (trackId, bus); r.failed())
+            if (const auto r = u.session.setOutput (track, bus); r.failed())
                 juce::NullCheckedInvocation::invoke (u.onProblem, r);
         });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (output));
@@ -299,7 +300,7 @@ ChannelStrip::ChannelStrip (PluginUi& p, juce::String trackId, int index)
     polarity.setClickingTogglesState (true);
     polarity.setWantsKeyboardFocus (false);
     polarity.setTooltip ("Invert polarity");
-    polarity.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    look::follow (polarity, juce::TextButton::buttonOnColourId, [] { return colours::accent; });
     polarity.onClick = [this] { session.editTrack (id, [this] (TrackData& t) { t.invert = polarity.getToggleState(); }, "Polarity"); };
     addAndMakeVisible (polarity);
     write.setVisible (true);
@@ -311,7 +312,7 @@ ChannelStrip::ChannelStrip (PluginUi& p, juce::String trackId, int index)
     pan.setVisible (true);
     name.setJustificationType (juce::Justification::centred);
     name.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-    name.setColour (juce::Label::textColourId, colours::outline);
+    look::follow (name, juce::Label::textColourId, [] { return colours::outline; });
 }
 
 void ChannelStrip::refresh (const juce::StringArray& inputs, bool recording)
@@ -325,8 +326,38 @@ void ChannelStrip::refresh (const juce::StringArray& inputs, bool recording)
     output.setButtonText (bus != nullptr ? bus->name : "Master");
     output.setEnabled (! recording);
     polarity.setToggleState (t->invert, juce::dontSendNotification);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &rack, &sends, &output, &polarity, &pan })
-        c->setVisible (! isVca);
+    arrangeParts();
+}
+
+void ChannelStrip::setLarge (bool l)
+{
+    large = l;
+    arrangeParts();
+}
+
+void ChannelStrip::showLevels (Peaks p)
+{
+    meter.update (p);
+    if (vu.isVisible())
+        vu.update (0.5f * (p.powerLeft + p.powerRight), juce::jmax (p.left, p.right) > 1.0f);
+}
+
+/** Shows what this kind of channel has and the theme asks for. */
+void ChannelStrip::arrangeParts()
+{
+    const auto* t = session.getTrack (id);
+    const auto& look = look::current();
+    const bool plays = t != nullptr && ! isBus && ! isVca, inputs = ! large || look.showInputs, effects = ! isVca && (! large || look.showEffects);
+    input.setVisible (plays && inputs && ! t->isInstrument);
+    instrument.setVisible (plays && inputs && t->isInstrument);
+    rack.setVisible (effects);
+    sends.setVisible (effects);
+    output.setVisible (! isVca && (! large || look.showOutputs));
+    polarity.setVisible (! isVca);
+    pan.setVisible (! isVca);
+    vu.setVisible (large && look.vu && ! isVca);
+    resized();
+    repaint();
 }
 
 void ChannelStrip::followAutomation()
@@ -340,33 +371,55 @@ void ChannelStrip::followAutomation()
 
 void ChannelStrip::paint (juce::Graphics& g)
 {
-    const auto r = getLocalBounds().withTrimmedRight (2);
-    g.setColour (colours::panel);
-    g.fillRect (r);
+    const auto r = getLocalBounds().withTrimmedRight (1);
+    const auto body = r.withTrimmedBottom (24);
+    look::drawPanel (g, body, isBus || isVca ? colours::panel.interpolatedWith (colours::panelLight, 0.7f) : colours::panel);
+
+    // Colour along the top edge, and a scribble strip at the foot
     g.setColour (colour);
-    g.fillRect (r.withTop (r.getBottom() - 24));
     g.fillRect (r.withHeight (3));
+    const auto label = r.withTop (r.getBottom() - 24).toFloat();
+    g.setGradientFill ({ colour.brighter (0.12f), 0, label.getY(), colour.darker (0.18f), 0, label.getBottom(), false });
+    g.fillRect (label);
+
+    // The fader sits in a slightly darker bay
+    const auto bay = gain.getBounds().getUnion (meter.isVisible() ? meter.getBounds() : gain.getBounds()).expanded (2, 3).toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.13f));
+    g.fillRoundedRectangle (bay, 4.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.drawRoundedRectangle (bay.translated (0, 1.0f), 4.0f, 1.0f);
+
     g.setColour (colours::dimText);
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    if (isBus || isVca)
+    if ((isBus || isVca) && (! large || look::current().showInputs))
         g.drawText (isBus ? "BUS" : "VCA", 6, 7, getWidth() - 14, 20, juce::Justification::centred);
 }
 
 void ChannelStrip::resized()
 {
-    auto r = getLocalBounds().withTrimmedRight (2);
+    auto r = getLocalBounds().withTrimmedRight (1);
     name.setBounds (r.removeFromBottom (24));
     r = r.withTrimmedTop (3).reduced (5, 4);
-    input.setBounds (r.removeFromTop (20));
-    r.removeFromTop (3);
-    auto knobs = r.removeFromTop (34);
+    if (! large || look::current().showInputs)
+    {
+        input.setBounds (r.removeFromTop (20));
+        instrument.setBounds (input.getBounds());
+        r.removeFromTop (3);
+    }
+    if (vu.isVisible())
+    {
+        vu.setBounds (r.removeFromTop (juce::jlimit (44, 74, r.getWidth() / 2)));
+        r.removeFromTop (4);
+    }
+    const int knob = large ? 46 : 34;
+    auto knobs = r.removeFromTop (knob);
     polarity.setBounds (knobs.removeFromLeft (25).withSizeKeepingCentre (25, 20));
     write.setBounds (knobs.removeFromRight (25).withSizeKeepingCentre (25, 20));
-    pan.setBounds (knobs.withSizeKeepingCentre (34, 34));
+    pan.setBounds (knobs.withSizeKeepingCentre (juce::jmin (knob, knobs.getWidth()), knob));
     r.removeFromTop (3);
 
     // Whatever this kind of channel has shares the width.
-    auto buttons = r.removeFromTop (20);
+    auto buttons = r.removeFromTop (large ? 23 : 20);
     std::vector<juce::TextButton*> row { &mute };
     if (! isVca) row.push_back (&solo);
     if (! isVca && ! isBus) { row.push_back (&arm); row.push_back (&monitor); }
@@ -377,7 +430,10 @@ void ChannelStrip::resized()
 
     // Room to list plugins and sends one per row, or a button for each side by side
     const int rows = (r.getHeight() - 25 - 210) / InsertRack::rowHeight;
-    if (rows >= 5)
+    if (! rack.isVisible())
+    {
+    }
+    else if (rows >= 5)
     {
         const int forSends = juce::jlimit (2, 5, rows / 3);
         rack.setBounds (r.removeFromTop (juce::jlimit (3, SessionController::maxInserts, rows - forSends) * InsertRack::rowHeight));
@@ -392,9 +448,10 @@ void ChannelStrip::resized()
         sends.setBounds (both);
     }
     r.removeFromTop (3);
-    output.setBounds (r.removeFromTop (20));
-    r.removeFromTop (5);
-    meter.setBounds (r.removeFromRight (13).withTrimmedBottom (20));
+    if (output.isVisible())
+        output.setBounds (r.removeFromTop (20));
+    r.removeFromTop (7);
+    meter.setBounds (r.removeFromRight (large ? 18 : 14).withTrimmedBottom (20));
     gain.setBounds (r);
 }
 
@@ -402,13 +459,13 @@ void ChannelStrip::resized()
 Console::Console (PluginUi& p) : pluginUi (p), session (p.session), masterRack (p, "master")
 {
     TrackControls::setUpFader (master, juce::Slider::LinearVertical);
-    master.setColour (juce::Slider::trackColourId, colours::accent);
+    look::follow (master, juce::Slider::trackColourId, [] { return colours::accent; });
     master.setTooltip ("Master level. Double-click for 0 dB.");
-TrackControls::connect (master, session, "master", "gain");
+    TrackControls::connect (master, session, "master", "gain");
     TrackControls::setUpWriteButton (masterWrite, session, "master");
     masterLane.setClickingTogglesState (true);
     masterLane.setWantsKeyboardFocus (false);
-    masterLane.setColour (juce::TextButton::buttonOnColourId, colours::accent);
+    look::follow (masterLane, juce::TextButton::buttonOnColourId, [] { return colours::accent; });
     masterLane.setTooltip ("Show the master's automation under the tracks");
     masterLane.onClick = [this] { session.editTrack ("master", [this] (TrackData& t) { t.shownLane = masterLane.getToggleState() ? "gain" : ""; }); };
     viewport.setViewedComponent (&holder, false);
@@ -417,6 +474,8 @@ TrackControls::connect (master, session, "master", "gain");
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &viewport, &master, &masterMeter, &masterRack, &masterWrite, &masterLane })
         addAndMakeVisible (c);
+    addChildComponent (vuLeft);
+    addChildComponent (vuRight);
 }
 
 void Console::rebuild()
@@ -426,17 +485,23 @@ void Console::rebuild()
     for (auto& t : session.getData().tracks)
     {
         strips.push_back (std::make_unique<ChannelStrip> (pluginUi, t.id, index++));
+        strips.back()->setLarge (large);
         holder.addAndMakeVisible (*strips.back());
     }
     std::stable_sort (strips.begin(), strips.end(), [] (auto& a, auto& b) { return a->getGroup() < b->getGroup(); });
     resized();
 }
 
-void Console::setLarge (bool large)
+void Console::setLarge (bool l)
 {
-    stripWidth = large ? 120 : 96;
+    large = l;
+    for (auto& s : strips)
+        s->setLarge (large);
     resized();
+    repaint();
 }
+
+int Console::getStripWidth() const { return large ? look::current().stripWidth : 96; }
 
 void Console::refresh (const juce::StringArray& inputs, bool recording)
 {
@@ -455,6 +520,11 @@ void Console::showLevels (const std::map<juce::String, Peaks>& byTrack, Peaks ma
         if (const auto it = byTrack.find (s->getTrackId()); it != byTrack.end())
             s->showLevels (it->second);
     masterMeter.update (masterPeaks);
+    if (vuLeft.isVisible())
+    {
+        vuLeft.update (masterPeaks.powerLeft, masterPeaks.left > 1.0f);
+        vuRight.update (masterPeaks.powerRight, masterPeaks.right > 1.0f);
+    }
 }
 
 void Console::followAutomation()
@@ -465,23 +535,40 @@ void Console::followAutomation()
         s->followAutomation();
 }
 
+static int woodWidth() { return look::current().wood ? 18 : 0; }
+
 void Console::paint (juce::Graphics& g)
 {
-    g.fillAll (colours::background);
-    const auto r = getLocalBounds().removeFromRight (masterWidth);
-    g.setColour (colours::panelLight);
-    g.fillRect (r);
+    g.fillAll (colours::outline);
+    auto r = getLocalBounds();
+    if (const int w = woodWidth(); w > 0)
+    {
+        look::drawWood (g, r.removeFromLeft (w));
+        look::drawWood (g, r.removeFromRight (w));
+    }
+    const auto m = r.removeFromRight (masterWidth);
+    look::drawPanel (g, r.withTrimmedRight (2), colours::panel.darker (0.35f), false);       // blanking plate where there are no channels
+    if (const auto plate = r.withTrimmedLeft ((int) strips.size() * getStripWidth()).withTrimmedRight (2); plate.getWidth() > 60)
+        for (int i = 0; i < 4; ++i)
+            look::drawScrew (g, juce::Point<int> (i % 2 == 0 ? plate.getX() + 14 : plate.getRight() - 14, i < 2 ? plate.getY() + 14 : plate.getBottom() - 14).toFloat(), 0.5f + (float) i * 0.8f);
+    look::drawPanel (g, m.withTrimmedBottom (24), colours::panelLight);
+    const auto bay = master.getBounds().getUnion (masterMeter.getBounds()).expanded (3, 4).toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.13f));
+    g.fillRoundedRectangle (bay, 4.0f);
     g.setColour (colours::accent);
-    g.fillRect (r.withHeight (3));
-    g.fillRect (r.withTop (r.getBottom() - 24));
-    g.setColour (colours::outline);
+    g.fillRect (m.withHeight (3));
+    const auto label = m.withTop (m.getBottom() - 24).toFloat();
+    g.setGradientFill ({ colours::accent.brighter (0.12f), 0, label.getY(), colours::accent.darker (0.18f), 0, label.getBottom(), false });
+    g.fillRect (label);
+    g.setColour (colours::accent.contrasting (0.95f));
     g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-    g.drawText ("Master", r.withTop (r.getBottom() - 24), juce::Justification::centred);
+    g.drawText ("Master", label, juce::Justification::centred);
 }
 
 void Console::resized()
 {
-    auto r = getLocalBounds();
+    auto r = getLocalBounds().reduced (woodWidth(), 0);
+    const int stripWidth = getStripWidth();
     auto m = r.removeFromRight (masterWidth).withTrimmedBottom (24).withTrimmedTop (3).reduced (8, 10);
     r.removeFromRight (2);
     auto top = m.removeFromTop (20);
@@ -489,6 +576,15 @@ void Console::resized()
     top.removeFromRight (3);
     masterLane.setBounds (top.removeFromRight (24));
     m.removeFromTop (4);
+    for (auto* v : { &vuLeft, &vuRight })
+    {
+        v->setVisible (large && look::current().vu);
+        if (v->isVisible())
+        {
+            v->setBounds (m.removeFromTop (56));
+            m.removeFromTop (3);
+        }
+    }
     const int rows = (m.getHeight() - 210) / InsertRack::rowHeight;
     masterRack.setBounds (m.removeFromTop (juce::jlimit (1, SessionController::maxInserts, rows) * InsertRack::rowHeight));
     m.removeFromTop (6);

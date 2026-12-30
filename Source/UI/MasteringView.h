@@ -12,7 +12,8 @@ public:
     ~MasteringView() override;
 
     /** Call regularly while showing. */
-    void tick (Peaks master);
+    void tick();
+    void showLevel (Peaks master) { meter.update (master); }
     void refresh();
     /** Leaving the page always goes back to hearing the real mix. */
     void stopComparing();

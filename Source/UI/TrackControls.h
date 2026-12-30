@@ -13,7 +13,7 @@ public:
     TrackControls (PluginUi&, juce::String trackId, int index, juce::Slider::SliderStyle faderStyle);
 
     virtual void refresh (const juce::StringArray& inputNames, bool recording);
-    void showLevels (Peaks p) { meter.update (p); }
+    virtual void showLevels (Peaks p) { meter.update (p); }
     /** Moves the controls along with their automation. Call regularly. */
     virtual void followAutomation();
     const juce::String& getTrackId() const { return id; }
@@ -64,10 +64,17 @@ public:
     void mouseDown (const juce::MouseEvent& e) override { handledByMenu (e); }
     /** Tracks first, then buses, then VCAs. */
     int getGroup() const { return isVca ? 2 : isBus ? 1 : 0; }
+    void showLevels (Peaks) override;
+    /** On the Mix page there is room for a VU meter, and the theme's choice of sections applies. */
+    void setLarge (bool);
+    void lookAndFeelChanged() override { arrangeParts(); }
 
 private:
+    void arrangeParts();
     InsertRack rack;
     SendRack sends;
+    VuMeter vu;
+    bool large = false;
     juce::TextButton output, polarity { juce::String::fromUTF8 ("\xc3\x98") };
     bool isBus = false, isVca = false;
 };
@@ -85,10 +92,12 @@ public:
     void followAutomation();
     void paint (juce::Graphics&) override;
     void resized() override;
+    void lookAndFeelChanged() override { resized(); repaint(); }
 
 private:
-    static constexpr int masterWidth = 112;
-    int stripWidth = 96;
+    static constexpr int masterWidth = 124;
+    int getStripWidth() const;
+    bool large = false;
     PluginUi& pluginUi;
     SessionController& session;
     juce::Viewport viewport;
@@ -98,5 +107,6 @@ private:
     InsertRack masterRack;
     juce::TextButton masterWrite { "W" }, masterLane { "A" };
     LevelMeter masterMeter { true };
+    VuMeter vuLeft, vuRight;
 };
 } // namespace sf

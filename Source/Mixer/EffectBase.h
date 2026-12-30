@@ -62,12 +62,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds();
-        g.setColour (juce::Colours::white.withAlpha (0.65f));
+        g.setColour (findColour (juce::Label::textColourId).withAlpha (0.75f));
         g.setFont (juce::FontOptions (12.0f));
         g.drawText ("Reduction", r.removeFromLeft (70), juce::Justification::centredLeft);
         g.drawText (juce::String (shown, 1) + " dB", r.removeFromRight (62), juce::Justification::centredRight);
         const auto bar = r.reduced (4, 10).toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colour (0xff101214));
         g.fillRoundedRectangle (bar, 3.0f);
         g.setColour (juce::Colour (0xfff5cb3a));
         g.fillRoundedRectangle (bar.withLeft (bar.getRight() - bar.getWidth() * juce::jlimit (0.0f, 1.0f, shown / 24.0f)), 3.0f);

@@ -159,11 +159,11 @@ public:
         for (int b = 0; b < 4; ++b)
         {
             auto row = getLocalBounds().withHeight (24).translated (0, b * 24);
-            g.setColour (juce::Colours::white.withAlpha (0.65f));
+            g.setColour (findColour (juce::Label::textColourId).withAlpha (0.75f));
             g.drawText (names[b], row.removeFromLeft (70), juce::Justification::centredLeft);
             g.drawText (juce::String (shown[(size_t) b], 1) + " dB", row.removeFromRight (62), juce::Justification::centredRight);
             const auto bar = row.reduced (4, 7).toFloat();
-            g.setColour (juce::Colours::black.withAlpha (0.4f));
+            g.setColour (juce::Colour (0xff101214));
             g.fillRoundedRectangle (bar, 3.0f);
             g.setColour (juce::Colour (0xfff5cb3a));
             g.fillRoundedRectangle (bar.withLeft (bar.getRight() - bar.getWidth() * juce::jlimit (0.0f, 1.0f, shown[(size_t) b] / 18.0f)), 3.0f);
@@ -256,12 +256,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto r = getLocalBounds();
-        g.setColour (juce::Colours::white.withAlpha (0.65f));
+        g.setColour (findColour (juce::Label::textColourId).withAlpha (0.75f));
         g.setFont (juce::FontOptions (12.0f));
         g.drawText ("Correlation", r.removeFromLeft (76), juce::Justification::centredLeft);
         g.drawText (juce::String (shown, 2), r.removeFromRight (46), juce::Justification::centredRight);
         const auto bar = r.reduced (4, 11).toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colour (0xff101214));
         g.fillRoundedRectangle (bar, 3.0f);
         g.setColour (shown < 0.0f ? juce::Colour (0xfff23b45) : juce::Colour (0xff3fd07f));
         const float middle = bar.getCentreX(), end = middle + shown * bar.getWidth() * 0.5f;

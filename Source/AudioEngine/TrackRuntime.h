@@ -16,12 +16,21 @@ public:
         auto& p = peaks[channel];
         if (peak > p.load (std::memory_order_relaxed))
             p.store (peak, std::memory_order_relaxed);
+
+        // The average power over the last few hundredths of a second, for the VU needles
+        float sum = 0.0f;
+        for (int i = 0; i < n; ++i)
+            sum += data[i] * data[i];
+        const float keep = 1500.0f / (1500.0f + (float) n), before = powers[channel].load (std::memory_order_relaxed);
+        const float now = sum / (float) juce::jmax (1, n) * (1.0f - keep) + before * keep;
+        powers[channel].store (std::isfinite (now) && now > 1.0e-12f ? now : 0.0f, std::memory_order_relaxed);
     }
 
+    float getPower (int channel) const noexcept { return powers[channel].load (std::memory_order_relaxed); }
     float takePeak (int channel) noexcept { return peaks[channel].exchange (0.0f, std::memory_order_relaxed); }
 
 private:
-    std::atomic<float> peaks[2] { { 0.0f }, { 0.0f } };
+    std::atomic<float> peaks[2] { { 0.0f }, { 0.0f } }, powers[2] { { 0.0f }, { 0.0f } };
 };
 
 struct StereoGain { float left, right; };

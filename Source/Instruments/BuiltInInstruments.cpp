@@ -335,7 +335,7 @@ private:
         {
             if (! voice.amp.active())
                 continue;
-            const double step = keyToHz (voice.key + bend) / rate;
+            const double step = keyToHz ((float) voice.key + bend) / rate;
             const double tineStep = juce::jmin (0.45, step * 14.0);
             double phase = lfo;
             for (int i = 0; i < n; ++i)
@@ -666,7 +666,7 @@ private:
         {
             if (! voice.amp.active())
                 continue;
-            const double step = std::pow (2.0, (voice.key - (int) p[root] + bend + p[tune] / 100.0) / 12.0) * sound->rate / rate;
+            const double step = std::pow (2.0, ((float) (voice.key - (int) p[root]) + bend + p[tune] / 100.0) / 12.0) * sound->rate / rate;
             for (int i = 0; i < n && voice.amp.active(); ++i)
             {
                 const auto at = (int) voice.position;
@@ -717,7 +717,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto area = getLocalBounds().withTrimmedTop (30);
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colour (0xff101214));
         g.fillRect (area);
         g.setColour (juce::Colours::white.withAlpha (0.75f));
         if (const auto* s = sampler->getSound())
