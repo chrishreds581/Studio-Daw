@@ -1,6 +1,9 @@
 /*  Buses, sends, solo, VCAs, delay compensation, automation and the built-in effects. */
 #include "TestRig.h"
-#include "../Source/Mixer/BuiltInEffects.h"
+#include "../Source/Guitar/PitchDetector.h"
+#include "../Source/Mixer/EffectBase.h"
+#include <complex>
+#include <set>
 
 class MixerTests final : public juce::UnitTest
 {
@@ -472,6 +475,12 @@ public:
         testDynamics();
         testLimiter();
         testDelayAndReverb();
+        testMatchedFilters();
+        testProEq();
+        testTubeEq();
+        testCompressors();
+        testBassRig();
+        testTuner();
     }
 
 private:
@@ -676,6 +685,278 @@ private:
             for (size_t i = 9600; i < left.size(); ++i) { both += left[i] * right[i]; a += left[i] * left[i]; b += right[i] * right[i]; }
             expectLessThan (std::abs (both / std::sqrt (a * b)), 0.5);
         }
+    }
+
+    enum { limiterIndex = 5, proEq = 6, tubeEq, fet, opto, busComp, bassRig };
+
+    /** Strength of one frequency in dB, by correlating over a whole number of its cycles where possible. */
+    static double toneDb (const std::vector<float>& v, size_t from, double hz, double rate)
+    {
+        std::complex<double> sum;
+        double weights = 0;
+        const auto n = v.size() - from;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double w = 0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi * (double) i / (double) n);
+            sum += w * v[from + i] * std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * hz * (double) i / rate);
+            weights += w;
+        }
+        return 20.0 * std::log10 (juce::jmax (1.0e-12, 2.0 * std::abs (sum) / weights));
+    }
+    /** Gain at a frequency, for a quiet tone. */
+    double gainAt (int index, double hz, const std::vector<std::pair<const char*, float>>& settings, double rate = 48000.0, float amplitude = 0.05f)
+    {
+        auto e = make (index, rate);
+        for (auto& [id, v] : settings) set (*e, id, v);
+        e->prepare (rate);
+        const auto out = run (*e, (int) rate, sine (hz, rate, amplitude));
+        return toneDb (out, (size_t) (rate / 2), hz, rate) - 20.0 * std::log10 (amplitude);
+    }
+
+    void testMatchedFilters()
+    {
+        beginTest ("The new EQ filters follow the analogue curves right up to the top, at every rate");
+        using M = effects::Matched;
+        double worst = 0;
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+            for (auto type : { M::Type::bell, M::Type::lowShelf, M::Type::highShelf, M::Type::lowCut, M::Type::highCut })
+                for (double hz : { 40.0, 400.0, 4000.0, 10000.0 })
+                    for (double db : { -12.0, 6.0 })
+                        for (double q : { 0.7071, 2.0 })
+                        {
+                            const bool shelf = type == M::Type::lowShelf || type == M::Type::highShelf;
+                            if (shelf && q > 1.0) continue;
+                            M f;
+                            f.set (type, rate, hz, db, q);
+                            expect (std::abs (f.a2) < 1.0);
+                            for (double at = 20.0; at < juce::jmin (20000.0, rate * 0.45); at *= 1.15)
+                            {
+                                const double ideal = 20 * std::log10 (M::analogue (type, at / hz, db, q)), real = 20 * std::log10 (f.magnitudeAt (at, rate));
+                                if (ideal > -30.0) worst = juce::jmax (worst, std::abs (ideal - real));
+                            }
+                        }
+        logMessage ("  furthest from the analogue curve: " + juce::String (worst, 2) + " dB");
+        expectLessThan (worst, 1.2);
+    }
+
+    void testProEq()
+    {
+        beginTest ("581 Pro EQ: bands, slopes, mid and side, and dynamic bands");
+        auto flat = make (proEq);
+        expectEquals (flat->getLatency(), 0);
+        const auto same = run (*flat, 10000, [] (int i) { return signalAt (i); });
+        double worst = 0;
+        for (int i = 0; i < 10000; ++i) worst = juce::jmax (worst, (double) std::abs (same[(size_t) i] - signalAt (i)));
+        expectLessThan (worst, 1.0e-6);
+
+        expectWithinAbsoluteError (gainAt (proEq, 1000, { { "b4on", 1.0f }, { "b4hz", 1000.0f }, { "b4db", 9.0f } }), 9.0, 0.05);
+        expectWithinAbsoluteError (gainAt (proEq, 14000, { { "b4on", 1.0f }, { "b4hz", 14000.0f }, { "b4db", -8.0f } }), -8.0, 0.1);
+        for (auto [slope, expected] : { std::pair (0.0f, -12.3), std::pair (1.0f, -24.1), std::pair (2.0f, -48.2) })
+            expectWithinAbsoluteError (gainAt (proEq, 100, { { "b1on", 1.0f }, { "b1hz", 200.0f }, { "b1sl", slope } }), expected, 0.4);
+
+        // A cut on the sides leaves the middle alone, and empties what is only at the sides.
+        const auto sides = [this] (bool opposite)
+        {
+            auto e = make (proEq);
+            set (*e, "b4on", 1.0f); set (*e, "b4hz", 1000.0f); set (*e, "b4db", -20.0f); set (*e, "b4ch", 4.0f);
+            const auto s = sine (1000.0, 48000.0, 0.1f);
+            return rmsDb (run (*e, 48000, s, 0, [=] (int i) { return opposite ? -s (i) : s (i); }), 24000) + 23.01;
+        };
+        expectWithinAbsoluteError (sides (false), 0.0, 0.05);
+        expectWithinAbsoluteError (sides (true), -20.0, 0.1);
+
+        const std::vector<std::pair<const char*, float>> tame { { "b5on", 1.0f }, { "b5hz", 3000.0f }, { "b5q", 1.0f }, { "b5dy", -9.0f }, { "b5th", -30.0f } };
+        expectWithinAbsoluteError (gainAt (proEq, 3000, tame, 48000.0, 0.005f), 0.0, 0.1);      // quiet: still
+        expectWithinAbsoluteError (gainAt (proEq, 3000, tame, 48000.0, 0.5f), -9.0, 0.3);       // loud: fully down
+        expectWithinAbsoluteError (gainAt (proEq, 200, tame, 48000.0, 0.5f), 0.0, 0.2);         // loud somewhere else: still
+
+        beginTest ("581 Pro EQ: turning knobs and switching types never clicks");
+        auto e = make (proEq);
+        set (*e, "b4on", 1.0f);
+        const auto tone = sine (100.0, 48000.0, 0.25f);
+        std::vector<float> heard;
+        juce::Random random (2);
+        int at = 0;
+        for (int step = 0; step < 60; ++step)
+        {
+            set (*e, "b4db", random.nextFloat() * 24.0f - 12.0f);
+            set (*e, "b4hz", 300.0f + random.nextFloat() * 6000.0f);
+            if (step % 7 == 0) set (*e, "b4ty", (float) random.nextInt (3));
+            if (step % 11 == 0) set (*e, "b4on", (float) random.nextInt (2));
+            const auto part = run (*e, 1500, [&] (int i) { return tone (at + i); });
+            heard.insert (heard.end(), part.begin(), part.end());
+            at += 1500;
+        }
+        double jump = 0;
+        for (size_t i = 2; i < heard.size(); ++i) jump = juce::jmax (jump, (double) std::abs (heard[i] - 2.0f * heard[i - 1] + heard[i - 2]));
+        expectLessThan (jump, 0.03);
+    }
+
+    void testTubeEq()
+    {
+        beginTest ("581 Tube EQ: boost and cut together fill the bottom and clear above it");
+        const auto at = [this] (double hz, float boost, float cut) { return gainAt (tubeEq, hz, { { "lb", boost }, { "lc", cut }, { "hb", 0.0f }, { "lf", 2.0f }, { "drv", 0.0f } }); };
+        expectGreaterThan (at (30, 6, 0), 5.0);
+        expectWithinAbsoluteError (at (3000, 6, 0), 0.0, 0.2);
+        expectLessThan (at (330, 6, 5), at (330, 0, 0) - 1.5);
+        expectGreaterThan (at (30, 6, 0) - at (30, 0, 8), 12.0);
+        expectWithinAbsoluteError (gainAt (tubeEq, 10000, { { "lb", 0.0f }, { "lc", 0.0f }, { "hb", 5.0f }, { "hf", 4.0f }, { "drv", 0.0f } }), 8.5, 0.3);
+    }
+
+    void testCompressors()
+    {
+        beginTest ("The compressors settle where their ratios say");
+        const auto levelOut = [this] (int index, const std::vector<std::pair<const char*, float>>& settings, float inDb)
+        {
+            auto c = make (index);
+            for (auto& [id, v] : settings) set (*c, id, v);
+            c->prepare (48000.0);
+            const auto out = run (*c, 240000, sine (1000.0, 48000.0, juce::Decibels::decibelsToGain (inDb)));
+            return toneDb (out, 192000, 1000.0, 48000.0);
+        };
+        const auto slope = [&] (int index, const std::vector<std::pair<const char*, float>>& s, float a, float b) { return (levelOut (index, s, b) - levelOut (index, s, a)) / (b - a); };
+        expectWithinAbsoluteError (slope (busComp, { { "thr", -30.0f }, { "rat", 2.0f }, { "gai", 0.0f }, { "hpf", 20.0f } }, -20, -8), 0.25, 0.02);
+        expectWithinAbsoluteError (slope (busComp, { { "thr", -30.0f }, { "rat", 1.0f }, { "gai", 0.0f }, { "hpf", 20.0f } }, -20, -8), 0.5, 0.02);
+        expectWithinAbsoluteError (levelOut (busComp, { { "thr", -10.0f }, { "gai", 0.0f } }, -30), -30.0, 0.05);
+        expectWithinAbsoluteError (slope (fet, { { "inp", 12.0f }, { "out", 0.0f }, { "rat", 0.0f }, { "att", 20.0f }, { "rel", 1100.0f } }, -18, -6), 0.25, 0.04);
+        expectWithinAbsoluteError (slope (fet, { { "inp", 12.0f }, { "out", 0.0f }, { "rat", 3.0f }, { "att", 20.0f }, { "rel", 1100.0f } }, -18, -6), 0.05, 0.03);
+        expectWithinAbsoluteError (slope (opto, { { "red", 60.0f }, { "gai", 0.0f }, { "war", 0.0f } }, -18, -6), 0.33, 0.05);
+
+        beginTest ("581 Opto lets go more slowly the longer it has worked");
+        const auto recovery = [this] (int loudFrames)
+        {
+            auto c = make (opto);
+            set (*c, "red", 70.0f); set (*c, "gai", 0.0f); set (*c, "war", 0.0f);
+            const auto out = run (*c, loudFrames + 48000, [&] (int i) { return sine (1000.0, 48000.0, i < loudFrames ? 0.9f : 0.003f) (i); });
+            return rmsDb ({ out.begin() + loudFrames + 24000, out.begin() + loudFrames + 28800 }, 0);
+        };
+        expectLessThan (recovery (240000), recovery (4800) - 0.5);
+
+        beginTest ("Distortion in the FET compressor and bass rig doesn't fold back");
+        for (int index : { (int) fet, (int) bassRig })
+        {
+            auto e = make (index);
+            if (index == fet) { set (*e, "inp", 40.0f); set (*e, "rat", 4.0f); set (*e, "att", 800.0f); }
+            else              { set (*e, "drv", 100.0f); set (*e, "cab", 0.0f); set (*e, "ton", 12000.0f); set (*e, "bit", 2.0f); }
+            e->prepare (48000.0);
+            const double hz = 2787.5;
+            const auto out = run (*e, 96000, sine (hz, 48000.0, 0.5f));
+            const double main = toneDb (out, 48000, hz, 48000.0);
+            double worst = -200;
+            for (int k = 9; k < 80; ++k)
+            {
+                double folded = std::fmod (hz * k, 48000.0);
+                if (folded > 24000.0) folded = 48000.0 - folded;
+                if (folded < 50.0 || std::abs (std::remainder (folded, hz)) < 20.0) continue;
+                worst = juce::jmax (worst, toneDb (out, 48000, folded, 48000.0) - main);
+            }
+            logMessage ("  " + e->getPlugin().getName() + ": strongest folded harmonic " + juce::String (worst, 1) + " dB");
+            expectLessThan (worst, -60.0);
+        }
+    }
+
+    void testBassRig()
+    {
+        beginTest ("581 Bass Rig: clean settings pass the bass through whole, and arrive when they say");
+        const std::vector<std::pair<const char*, float>> clean { { "gat", -90.0f }, { "cmp", 0.0f }, { "grl", -36.0f }, { "cln", 100.0f }, { "cab", 0.0f }, { "lmg", 0.0f }, { "hmg", 0.0f }, { "bas", 0.0f }, { "tre", 0.0f }, { "drv", 0.0f } };
+        for (double hz : { 41.2, 100.0, 160.0, 300.0, 1000.0, 5000.0 })
+            expectWithinAbsoluteError (gainAt (bassRig, hz, clean, 48000.0, 0.2f), 0.0, 0.6);
+
+        beginTest ("581 Bass Rig: drive adds grind above, and leaves the fundamental standing");
+        const auto spectrum = [this] (float drive)
+        {
+            auto e = make (bassRig);
+            set (*e, "gat", -90.0f); set (*e, "drv", drive); set (*e, "cab", 0.0f); set (*e, "lmg", 0.0f); set (*e, "hmg", 0.0f); set (*e, "bas", 0.0f); set (*e, "grl", 0.0f);
+            e->prepare (48000.0);
+            const auto out = run (*e, 96000, [] (int i) { return 0.3f * (float) (std::sin (i * 2 * 3.14159265358979 * 61.7354 / 48000) + 0.4 * std::sin (i * 2 * 3.14159265358979 * 123.4708 / 48000)); });
+            double upper = 0;
+            for (int k = 8; k < 40; ++k) upper += std::pow (10.0, toneDb (out, 48000, 61.7354 * k, 48000.0) / 10.0);
+            return std::pair (toneDb (out, 48000, 61.7354, 48000.0), 10.0 * std::log10 (upper));
+        };
+        const auto [rootSoft, grindSoft] = spectrum (5.0f);
+        const auto [rootHard, grindHard] = spectrum (90.0f);
+        expectGreaterThan (grindHard, grindSoft + 15.0);
+        expectWithinAbsoluteError (rootHard, rootSoft, 3.0);
+
+        beginTest ("581 Bass Rig: the gate closes on noise and presets are near the level that went in");
+        auto e = make (bassRig);
+        for (int p = 0; p < e->getPlugin().getNumPrograms(); ++p)
+        {
+            e->getPlugin().setCurrentProgram (p);
+            e->prepare (48000.0);
+            const auto note = [] (int i) { const double t = std::fmod (i / 48000.0, 0.5); double v = 0; for (int k = 1; k < 12; ++k) v += std::sin (2 * 3.14159265358979 * 55.0 * k * t) / k; return (float) (0.25 * v * std::exp (-3.0 * t)); };
+            const auto out = run (*e, 96000, note);
+            std::vector<float> in; for (int i = 0; i < 96000; ++i) in.push_back (note (i));
+            const double change = rmsDb (out, 24000) - rmsDb (in, 24000);
+            logMessage ("  " + e->getPlugin().getProgramName (p) + ": " + juce::String (change, 1) + " dB, peak " + juce::String (toDecibels (peak (out)), 1));
+            expect (std::abs (change) < 8.0 && peak (out) < 1.0);
+        }
+        e->getPlugin().setCurrentProgram (0);
+        e->prepare (48000.0);
+        expectLessThan (rmsDb (run (*e, 96000, sine (1000, 48000, 0.0003f)), 60000), -100.0);
+    }
+    static double toDecibels (double g) { return 20.0 * std::log10 (juce::jmax (1.0e-9, g)); }
+
+    void testTuner()
+    {
+        beginTest ("The tuner reads every string of every tuning to within half a cent, with real overtones and noise");
+        double worst = 0;
+        juce::String where;
+        juce::Random random (8);
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            PitchDetector detector (rate);
+            std::set<int> keys;
+            for (auto& t : getTunings()) keys.insert (t.keys.begin(), t.keys.end());
+            for (int k : { 52, 57, 69, 76, 88 }) keys.insert (k);
+            for (int key : keys)
+                for (double off : { -31.0, 0.0, 12.5 })
+                    for (int tone = 0; tone < 3; ++tone)
+                    {
+                        const double hz = NoteName::toHz (key, 440.0) * std::pow (2.0, off / 1200.0);
+                        std::vector<float> x ((size_t) detector.getWindow());
+                        double phases[12];
+                        for (auto& p : phases) p = random.nextDouble() * 6.28;
+                        for (size_t i = 0; i < x.size(); ++i)
+                        {
+                            const double t = (double) i / rate;
+                            double v = 0;
+                            for (int h = 1; h <= 12; ++h)
+                                if (hz * h < 9000.0)
+                                    v += std::sin (6.283185307179586 * hz * h * t + phases[h - 1]) / (tone == 0 ? h * h : tone == 1 ? h : 1.0 + std::abs (h - 3));     // the last has a weak root
+                            x[i] = (float) (0.1 * v * std::exp (-1.5 * t)) + 0.0005f * (random.nextFloat() - 0.5f);
+                        }
+                        const auto r = detector.analyse (x.data());
+                        const double error = r.hz > 0.0 ? std::abs (1200.0 * std::log2 (r.hz / hz)) : 9999.0;
+                        if (error > worst) { worst = error; where = juce::String (hz, 1) + " Hz, tone " + juce::String (tone) + ", at " + juce::String (rate); }
+                    }
+            std::vector<float> noise ((size_t) detector.getWindow());
+            for (auto& s : noise) s = random.nextFloat() * 0.2f - 0.1f;
+            expect (detector.analyse (noise.data()).hz <= 0.0);
+            std::fill (noise.begin(), noise.end(), 0.0f);
+            expect (detector.analyse (noise.data()).hz <= 0.0);
+        }
+        logMessage ("  largest error " + juce::String (worst, 3) + " cents (" + where + ")");
+        expectLessThan (worst, 0.5);
+        expectEquals (NoteName::from (440.0, 440.0).name + juce::String (NoteName::from (440.0, 440.0).octave), juce::String ("A4"));
+        expectEquals (NoteName::from (30.868, 440.0).name + juce::String (NoteName::from (30.868, 440.0).octave), juce::String ("B0"));
+
+        beginTest ("The tuner hears its input without arming anything, and can mute the output");
+        Rig rig;
+        const auto a = rig.addTrackWithSignal (90000, 0);
+        juce::ignoreUnused (a);
+        rig.inputFor = [] (int ch, int64 n) { return ch == 1 ? 0.2f * (float) std::sin (6.283185307179586 * 110.0 * (double) n / 48000.0) : 0.0f; };
+        rig.engine.tuner.channel.store (1);
+        PitchDetector detector (48000.0);
+        std::vector<float> recent ((size_t) detector.getWindow());
+        for (int i = 0; i < 60; ++i) { rig.block (256); rig.engine.tuner.readLatest (recent); }
+        expectWithinAbsoluteError (detector.analyse (recent.data()).hz, 110.0, 0.02);
+        rig.engine.tuner.muteOutput.store (true);
+        rig.session.play (0);
+        rig.waitUntilPlaying();
+        rig.captured[0].clear();
+        for (int i = 0; i < 20; ++i) rig.block (256);
+        expectWithinAbsoluteError (peak (rig.captured[0]), 0.0, 1.0e-9);
     }
 };
 static EffectTests effectTests;

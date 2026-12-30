@@ -24,6 +24,8 @@
 | Routing | Buses, nested buses, sends, solo, VCAs and polarity give the exact expected samples; with plugins on tracks, buses, effect returns and the master everything still lines up to the sample, live and exported |
 | Automation | Level, pan, mute, send, VCA, master and plugin curves act at the right moment behind latency and inside loops; fader moves are recorded, replayed and undone |
 | Built-in effects | Every preset at every rate stays finite and recovers from bad input; EQ bands, compressor levels, gate, limiter ceiling, delay times and reverb decay are measured |
+| Studio effects | Pro and Tube EQ filters stay within about 1 dB of the analogue curves up to 20 kHz; dynamic, mid and side bands and knob moves are checked; compressor ratios are measured; distortion that folds back is below -60 dB; the bass rig keeps the fundamental at any drive |
+| Tuner | Every string of every tuning within half a cent, at three sample rates, with overtones, decay and noise |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 

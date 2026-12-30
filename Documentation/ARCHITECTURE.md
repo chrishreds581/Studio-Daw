@@ -59,6 +59,8 @@ Solo works on connections, not channels: a path is open if it carries something 
 
 **Automation** curves travel with the plan. Level, pan and VCA curves are followed in 32-sample pieces, and plugin settings once per block of up to 1024 samples. Each is read at the moment its audio will be heard, allowing for the latency still ahead of it. While a control is held, an atomic flag lets the hand override the curve. Moves are thinned and written into the document on release.
 
+**Effects** share `Mixer/EffectBase.h`. Equalisers use filters whose response is fitted to the analogue one, so they need no oversampling and add no latency. Stages that distort run at four or eight times the sample rate. The tuner takes its input straight from the audio callback through a lock-free queue and does its analysis on the message thread.
+
 **Export** runs a second `AudioEngine` with no device, driven block by block, so an export can't differ from playback in routing, automation or timing.
 
 ## Plugins

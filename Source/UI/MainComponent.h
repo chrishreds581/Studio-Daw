@@ -1,6 +1,7 @@
 #pragma once
 #include "PianoRoll.h"
 #include "Timeline.h"
+#include "TunerWindow.h"
 #include "../AudioEngine/DeviceController.h"
 
 namespace sf
@@ -47,6 +48,8 @@ private:
     void showImportDialog();
     void importFiles (const juce::Array<juce::File>&, const juce::String& trackId, juce::int64 position);
     void showKeyboard();
+    void showTuner();
+    void updateTuner();
     void enableNewMidiInputs();
     void zoom (double factor, double anchorSeconds);
     void viewChanged();
@@ -74,7 +77,7 @@ private:
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
                      exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" }, addBusButton { "+ Bus" },
-                     undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" },
+                     undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" }, tunerButton { "Tuner" },
                      clickButton { "Click" }, countButton { "Count-in" }, loopButton { "Loop" };
     juce::ComboBox snapBox, signature;
     juce::Label tempo;
@@ -97,7 +100,7 @@ private:
     juce::StringArray inputNames;
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
-    std::unique_ptr<juce::DocumentWindow> keyboardWindow;
+    std::unique_ptr<juce::DocumentWindow> keyboardWindow, tunerWindow;
     juce::StringArray seenMidiInputs;
     int ticks = 0;
     bool mixView = false;

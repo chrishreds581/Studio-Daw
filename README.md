@@ -4,7 +4,7 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching, amp simulator or mastering tools yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no time-stretching, guitar amp simulator or mastering tools yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
@@ -18,7 +18,11 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
 - A full mixer: buses, buses into buses, sends before or after the fader, VCA faders, polarity, and plugins on every channel including the master
 - Automation of level, pan, mute, sends and any plugin setting, drawn on the track or recorded from the faders
-- Built-in EQ, compressor, gate, delay, reverb and limiter
+- 581 Pro EQ: eight bands over a live spectrum, each stereo, left, right, mid or side, and able to move with the sound
+- 581 Tube EQ, and three compressors with their own character: FET (fast and aggressive), Opto (smooth) and Bus (glue)
+- 581 Bass Rig: clean, compressed lows under a driven top end, with gate, tone controls and cabinets
+- A tuner for guitar and bass, from 4 to 8 strings and down to drop A
+- Simple built-in EQ, compressor, gate, delay, reverb and limiter
 - Clip editing: move, trim, split, duplicate, fades, crossfades, clip gain and reverse, with undo for everything
 - Tempo, time signature, snap, metronome, count-in and seamless looping
 - Import of WAV, AIFF, FLAC, MP3, Ogg and MIDI files, by dragging them in
@@ -75,6 +79,16 @@ To automate a fader, press **W** on the channel, press play and move it. Press *
 
 ![Automation on a track](Documentation/Images/automation.png)
 
+## Bass and tuning
+
+Click **Tuner** (or press T) and play: it listens to your input directly, so nothing needs arming. Pick a tuning to see each string's target.
+
+For bass, record a direct signal, click **FX** on the track and choose **581 Bass Rig**. Start from a preset, set **Drive**, then use **Split** to choose how much of the bottom stays clean.
+
+![581 Bass Rig](Documentation/Images/bass.png)
+
+![581 Pro EQ](Documentation/Images/proeq.png)
+
 ## Make a drum part
 
 1. Click **+ Instrument** and choose **581 Drums**, or a drum plugin of your own.
@@ -88,7 +102,7 @@ To play it live instead, press **R** on the track and use a MIDI keyboard or pad
 | Key | Action |
 |---|---|
 | Space, Enter, R | Play or stop, return to start, record |
-| L, C | Loop, metronome |
+| L, C, T | Loop, metronome, tuner |
 | S, D, Delete | Split at the playhead, duplicate, delete |
 | Ctrl/Cmd + Z, Shift + Z | Undo, redo |
 | Ctrl/Cmd + X, C, V, A | Cut, copy, paste, select all |

@@ -1,6 +1,5 @@
 #include "BuiltInEffects.h"
-#include "../Instruments/BuiltInPlugin.h"
-#include <array>
+#include "EffectBase.h"
 #include <complex>
 
 namespace sf
@@ -8,77 +7,7 @@ namespace sf
 namespace
 {
 using namespace builtin;
-constexpr double pi = juce::MathConstants<double>::pi;
-float toDb (float g) { return juce::Decibels::gainToDecibels (g, -120.0f); }
-float toGain (float db) { return juce::Decibels::decibelsToGain (db, -120.0f); }
-
-/** An effect only has to supply process(). */
-class Effect : public BuiltIn
-{
-public:
-    using BuiltIn::BuiltIn;
-    double getTailLengthSeconds() const override { return 0.0; }
-
-    using juce::AudioPluginInstance::processBlock;
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
-    {
-        if (b.getNumSamples() == 0)
-            return;
-        update();
-        process (b.getWritePointer (0), b.getWritePointer (1), b.getNumSamples());
-
-        // Bad input can't be allowed to stay in the filters for ever.
-        if (! std::isfinite (b.getSample (0, b.getNumSamples() - 1)) || ! std::isfinite (b.getSample (1, b.getNumSamples() - 1)))
-        {
-            b.clear();
-            reset();
-        }
-    }
-
-    /** Gain reduction in dB for the meter, highest since last asked. */
-    float takeReduction() noexcept { return reduction.exchange (0.0f); }
-
-protected:
-    virtual void process (float* l, float* r, int n) noexcept = 0;       // in place
-    void showReduction (float db) noexcept { if (db > reduction.load (std::memory_order_relaxed)) reduction.store (db, std::memory_order_relaxed); }
-
-private:
-    void render (float*, float*, int) noexcept final {}
-    void noteOn (int, float) noexcept final {}
-    void noteOff (int) noexcept final {}
-    void allOff() noexcept final {}
-    std::atomic<float> reduction { 0.0f };
-};
-
-/** Shows how far the gain is being pulled down. */
-class ReductionMeter final : public juce::Component, private juce::Timer
-{
-public:
-    explicit ReductionMeter (Effect& e) : effect (e) { setSize (380, 34); startTimerHz (30); }
-    void paint (juce::Graphics& g) override
-    {
-        auto r = getLocalBounds();
-        g.setColour (juce::Colours::white.withAlpha (0.65f));
-        g.setFont (juce::FontOptions (12.0f));
-        g.drawText ("Reduction", r.removeFromLeft (70), juce::Justification::centredLeft);
-        g.drawText (juce::String (shown, 1) + " dB", r.removeFromRight (62), juce::Justification::centredRight);
-        const auto bar = r.reduced (4, 10).toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
-        g.fillRoundedRectangle (bar, 3.0f);
-        g.setColour (juce::Colour (0xfff5cb3a));
-        g.fillRoundedRectangle (bar.withLeft (bar.getRight() - bar.getWidth() * juce::jlimit (0.0f, 1.0f, shown / 24.0f)), 3.0f);
-    }
-
-private:
-    void timerCallback() override
-    {
-        const float now = juce::jmax (effect.takeReduction(), shown * 0.85f);
-        if (std::abs (now - shown) > 0.02f || now > 0.05f) { shown = now < 0.05f ? 0.0f : now; repaint(); }
-    }
-    Effect& effect;
-    float shown = 0.0f;
-};
-
+using namespace effects;
 //==============================================================================
 /** A second-order filter, from the well-known Audio EQ Cookbook formulas. */
 struct Biquad
@@ -636,7 +565,9 @@ std::unique_ptr<juce::AudioPluginInstance> createBuiltInEffect (const juce::Plug
     if (d.fileOrIdentifier == "581:delay")      return std::make_unique<Echo> (d);
     if (d.fileOrIdentifier == "581:reverb")     return std::make_unique<Reverb> (d);
     if (d.fileOrIdentifier == "581:limiter")    return std::make_unique<Limiter> (d);
-    return {};
+    if (auto p = createCompressor (d))          return p;
+    if (auto p = createEqualiser (d))           return p;
+    return createBassRig (d);
 }
 
 std::vector<juce::PluginDescription> getBuiltInEffects()
@@ -644,7 +575,10 @@ std::vector<juce::PluginDescription> getBuiltInEffects()
     std::vector<juce::PluginDescription> list;
     for (auto [id, name, category] : { std::tuple ("581:eq", "581 EQ", "Fx|EQ"), std::tuple ("581:compressor", "581 Compressor", "Fx|Dynamics"),
                                        std::tuple ("581:gate", "581 Gate", "Fx|Dynamics"), std::tuple ("581:delay", "581 Delay", "Fx|Delay"),
-                                       std::tuple ("581:reverb", "581 Reverb", "Fx|Reverb"), std::tuple ("581:limiter", "581 Limiter", "Fx|Dynamics") })
+                                       std::tuple ("581:reverb", "581 Reverb", "Fx|Reverb"), std::tuple ("581:limiter", "581 Limiter", "Fx|Dynamics"),
+                                       std::tuple ("581:proeq", "581 Pro EQ", "Fx|EQ"), std::tuple ("581:tubeeq", "581 Tube EQ", "Fx|EQ"),
+                                       std::tuple ("581:fet", "581 FET Compressor", "Fx|Dynamics"), std::tuple ("581:opto", "581 Opto Compressor", "Fx|Dynamics"),
+                                       std::tuple ("581:buscomp", "581 Bus Compressor", "Fx|Dynamics"), std::tuple ("581:bass", "581 Bass Rig", "Fx|Bass") })
     {
         juce::PluginDescription d;
         d.name = d.descriptiveName = name;

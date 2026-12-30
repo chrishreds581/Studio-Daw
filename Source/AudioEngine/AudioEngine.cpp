@@ -674,6 +674,9 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
         return packed >= 0 && packed < numIn && in[packed] != nullptr ? in[packed] + offset : silence;
     };
 
+    if (const int channel = tuner.channel.load (std::memory_order_relaxed); channel >= 0)
+        tuner.push (inputPointer (channel), n);
+
     if (plan != nullptr)
     {
         juce::int64 missing = 0;
@@ -815,6 +818,12 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
 
     if (playing)
         addClicks (n);
+
+    if (tuner.muteOutput.load (std::memory_order_relaxed))
+    {
+        juce::FloatVectorOperations::clear (mixL, n);
+        juce::FloatVectorOperations::clear (mixR, n);
+    }
 
     masterMeter.push (0, mixL, n);
     masterMeter.push (1, mixR, n);

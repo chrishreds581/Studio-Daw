@@ -47,7 +47,12 @@ set(SF_CORE_SOURCES
     Source/AudioRecording/RecordingTake.cpp
     Source/Instruments/BuiltInInstruments.cpp
     Source/MIDI/MidiEngine.cpp
+    Source/Guitar/BassRig.cpp
+    Source/Guitar/PitchDetector.cpp
     Source/Mixer/BuiltInEffects.cpp
+    Source/Mixer/Compressors.cpp
+    Source/Mixer/EffectBase.cpp
+    Source/Mixer/Equalisers.cpp
     Source/Mixer/LiveMix.cpp
     Source/Mixer/MixGraph.cpp
     Source/PluginHost/PluginHost.cpp
@@ -81,11 +86,12 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/UI/PianoRoll.cpp
     Source/UI/PluginUi.cpp
     Source/UI/Timeline.cpp
-    Source/UI/TrackControls.cpp)
+    Source/UI/TrackControls.cpp
+    Source/UI/TunerWindow.cpp)
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # --- Tests -------------------------------------------------------------------
@@ -94,7 +100,7 @@ juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
 target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
@@ -127,6 +133,6 @@ endforeach()
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
         Source/Themes/StudioLookAndFeel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

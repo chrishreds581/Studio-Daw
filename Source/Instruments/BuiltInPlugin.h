@@ -71,6 +71,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     /** Something to show under the knobs, at the height it comes with. May be null. */
     virtual std::unique_ptr<juce::Component> createDisplay()   { return {}; }
+    void moveTo (int index, float value) { setPlain (index, value); }
     int getNumPrograms() override                              { return juce::jmax (1, (int) presets.size()); }
     int getCurrentProgram() override                           { return program; }
     const juce::String getProgramName (int i) override         { return juce::isPositiveAndBelow (i, (int) presets.size()) ? presets[(size_t) i].name : ""; }

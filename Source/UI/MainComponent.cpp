@@ -134,6 +134,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     button (redoButton, "Redo (Ctrl/Cmd+Shift+Z)", [this] { session.redo(); });
     button (importButton, "Import audio or MIDI. You can also drop files onto the tracks.", [this] { showImportDialog(); });
     button (keysButton, "On-screen keyboard, for instrument tracks that are armed (R) or live (I)", [this] { showKeyboard(); });
+    button (tunerButton, "Tuner (T)", [this] { showTuner(); });
     button (clickButton, "Metronome (C)", [this] { session.setMetronome (clickButton.getToggleState()); });
     button (countButton, "Count in one bar before recording", [this] { session.setCountIn (countButton.getToggleState() ? 1 : 0); });
     button (loopButton, "Loop (L). Drag along the top of the ruler to choose the section.", [this] { toggleLoop(); });
@@ -272,6 +273,7 @@ MainComponent::~MainComponent()
 {
     stopTimer();
     keyboardWindow.reset();
+    tunerWindow.reset();
     devices.getManager().removeMidiInputDeviceCallback ({}, &engine.getMidiInput());
     session.removeChangeListener (this);
     devices.removeChangeListener (this);
@@ -653,6 +655,48 @@ void MainComponent::showKeyboard()
     keyboardWindow->toFront (true);
 }
 
+void MainComponent::showTuner()
+{
+    /** Closing it stops the listening and lifts the mute. */
+    class Window final : public juce::DocumentWindow
+    {
+    public:
+        explicit Window (MainComponent& m) : DocumentWindow ("Tuner", colours::panel, closeButton), main (m)
+        {
+            setUsingNativeTitleBar (true);
+            setContentOwned (new TunerPanel (m.engine, m.settings), true);
+            centreAroundComponent (&m, getWidth(), getHeight());
+            setAlwaysOnTop (true);
+        }
+        void closeButtonPressed() override { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (&main)] { if (safe != nullptr) safe->tunerWindow.reset(); }); }
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k != juce::KeyPress::escapeKey) return main.keyPressed (k);
+            closeButtonPressed();
+            return true;
+        }
+    private:
+        MainComponent& main;
+    };
+    if (tunerWindow != nullptr)
+        return tunerWindow.reset();
+    tunerWindow = std::make_unique<Window> (*this);
+    updateTuner();
+    tunerWindow->setVisible (true);
+}
+
+void MainComponent::updateTuner()
+{
+    if (tunerWindow == nullptr)
+        return;
+    int preferred = -1;                      // the input you are about to record, if there is one
+    for (auto& t : session.getData().tracks)
+        if (preferred < 0 && t.records() && ! t.isInstrument)
+            preferred = t.inputChannel;
+    if (auto* panel = dynamic_cast<TunerPanel*> (tunerWindow->getContentComponent()))
+        panel->setInputs (inputNames, preferred);
+}
+
 void MainComponent::enableNewMidiInputs()
 {
     // Anything plugged in works straight away. Switching one off in Audio Settings sticks until the app restarts.
@@ -676,6 +720,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
 
     if (k == K ('z', juce::ModifierKeys::commandModifier, 0))    { session.undo(); return true; }
     if (k == K ('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0) || k == K ('y', juce::ModifierKeys::commandModifier, 0)) { session.redo(); return true; }
+    if (k == K ('t'))                                            { showTuner(); return true; }
     if (k == K ('l'))                                            { toggleLoop(); return true; }
     if (k == K ('c'))                                            { session.setMetronome (! session.getData().metronome); return true; }
     if (! mixView && editor.keyPressed (k, engine.getPosition())) return true;
@@ -756,6 +801,8 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
                 inputNames.add (active[i] ? names[i] : juce::String());
         }
     }
+
+    updateTuner();
 
     const auto& d = session.getData();
     undoButton.setEnabled (session.getUndoName().isNotEmpty() && ! session.isRecording());
@@ -928,9 +975,9 @@ void MainComponent::resized()
     arrangeTab.setToggleState (! mixView, juce::dontSendNotification);
     mixTab.setToggleState (mixView, juce::dontSendNotification);
     top.removeFromLeft (14);
-    for (auto* b : { &undoButton, &redoButton, &importButton, &keysButton })
+    for (auto* b : { &undoButton, &redoButton, &importButton, &keysButton, &tunerButton })
     {
-        b->setBounds (top.removeFromLeft (54));
+        b->setBounds (top.removeFromLeft (52));
         top.removeFromLeft (2);
     }
     if (mixView)

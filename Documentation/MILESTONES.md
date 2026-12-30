@@ -10,7 +10,7 @@ A feature is listed as done only when it is implemented and tested.
 | 4 | VST3 hosting | Effects, instruments and automation done and tested |
 | 5 | MIDI engine, piano roll, controllers | Recording, playback, note editor and MIDI files done; control surfaces, CC editing and tools still to come |
 | 6 | Virtual instruments | Synth, electric piano, drums and a one-sound sampler done; piano, multi-sampling and SoundFonts still to come |
-| 7 | Guitar environment | Not started |
+| 7 | Guitar environment | Tuner, bass rig, and studio EQs and compressors done and tested; guitar amps, cabinets, pedalboard and one-step reamping were set aside for now |
 | 8 | Mastering | Not started |
 | 9 | Graphics and themes | Not started, apart from the default theme |
 | 10 | Optimisation, testing, installers | Build pipeline and installers exist early |
@@ -32,7 +32,9 @@ A feature is listed as done only when it is implemented and tested.
 - One send from a channel to each bus.
 - A VCA's own curve applies to its tracks, but VCAs can't control other VCAs, and soloing isn't available on them.
 - 581 Limiter holds sample peaks under its ceiling. It doesn't measure peaks between samples (true peak), so leave a decibel of room for streaming services.
-- 581 EQ bands above about 10 kHz are narrower at 44.1 and 48 kHz than at higher rates, as with most simple digital equalisers.
+- 581 Bass Rig's cabinets are shaped with filters, not recorded from real speakers, and it can't load impulse responses yet. Switch the cabinet off to use an impulse response plugin after it.
+- The FET, Opto, Bus, Tube EQ and Bass Rig effects run their processing at a higher rate and add a little over a millisecond of latency, which is compensated in the mix but heard when monitoring live.
+- 581 EQ bands above about 10 kHz are narrower at 44.1 and 48 kHz than at higher rates, as with most simple digital equalisers. 581 Pro EQ and 581 Tube EQ don't have this problem.
 - The curve on an audio track stays where it is in time when the tempo changes; on an instrument track it moves with the bars.
 
 ## Other known limits

@@ -747,7 +747,8 @@ static int crashWhileRecording (const juce::File& file)
     if (rig.session.record (0).failed()) return 1;
     rig.waitUntilPlaying();
     const auto start = juce::Time::getMillisecondCounter();
-    while (juce::Time::getMillisecondCounter() - start < 2600)
+    // Long enough for the file to have been made safe at least once, however slow this machine is
+    while (juce::Time::getMillisecondCounter() - start < 2600 || rig.clock < 150000)
     {
         rig.block (480);
         juce::Thread::sleep (8);
