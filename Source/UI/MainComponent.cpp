@@ -217,6 +217,8 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     addChildComponent (pianoRoll);
     takesEditor.onClose = [this] { openTakes ({}); };
     takesEditor.onSeek = [this] (juce::int64 position) { seek (position); };
+    editor.onStretch = [this] (auto r, auto& undoName, auto also) { stretch (std::move (r), undoName, std::move (also)); };
+    ruler.onStretch = editor.onStretch;
     editor.onOpenTakes = [this] (const juce::String& id) { openTakes (id); };
     addChildComponent (takesEditor);
     button (zoomOut,        "Zoom out", [this] { zoom (0.7, getPlayheadSeconds()); });
@@ -699,6 +701,58 @@ private:
     juce::Result result = juce::Result::ok();
     std::function<void (std::vector<ImportedAudio>, juce::Result)> onDone;
 };
+
+/** Makes stretched files, several clips of one recording sharing one. */
+class StretchTask final : public juce::ThreadWithProgressWindow
+{
+public:
+    StretchTask (std::vector<std::pair<ClipData, StretchRequest>> j, juce::File audio, std::function<void (std::vector<StretchResult>, juce::Result)> done)
+        : ThreadWithProgressWindow ("Changing speed and pitch", true, true), jobs (std::move (j)), folder (std::move (audio)), onDone (std::move (done)) {}
+
+    void run() override
+    {
+        for (size_t i = 0; i < jobs.size() && ! threadShouldExit() && result.wasOk(); ++i)
+        {
+            StretchResult one;
+            result = prepareStretch (jobs[i].first, folder, jobs[i].second, one, [&] (double p) { setProgress (((double) i + p) / (double) jobs.size()); return ! threadShouldExit(); });
+            results.push_back (std::move (one));
+        }
+    }
+    void threadComplete (bool cancelled) override
+    {
+        if (! cancelled)
+            onDone (std::move (results), result);
+        delete this;
+    }
+
+private:
+    const std::vector<std::pair<ClipData, StretchRequest>> jobs;
+    const juce::File folder;
+    std::vector<StretchResult> results;
+    juce::Result result = juce::Result::ok();
+    std::function<void (std::vector<StretchResult>, juce::Result)> onDone;
+};
+
+void MainComponent::stretch (std::vector<StretchRequest> requests, const juce::String& undoName, std::function<void (SessionData&)> also)
+{
+    if (session.isRecording())
+        return report (juce::Result::fail ("Stop recording first."));
+    std::vector<std::pair<ClipData, StretchRequest>> jobs;
+    for (auto& r : requests)
+        if (const auto* c = edit::find (session.getData(), r.clip))
+            jobs.push_back ({ *c, r });
+
+    const juce::Component::SafePointer<MainComponent> safe (this);
+    auto* task = new StretchTask (std::move (jobs), session.getAudioFolder(), [safe, undoName, also, file = session.getFile()] (std::vector<StretchResult> results, juce::Result r)
+    {
+        if (safe == nullptr || safe->session.getFile() != file)
+            return;
+        if (r.wasOk())
+            safe->session.applyStretches (results, undoName, also);
+        safe->report (r);
+    });
+    task->launchThread();
+}
 
 static constexpr auto importPattern = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.mid;*.midi";
 

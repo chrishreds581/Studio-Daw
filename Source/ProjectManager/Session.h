@@ -23,6 +23,11 @@ struct ClipData
     bool reversed = false;
     juce::String name {};              // empty: use the file's
     std::vector<NoteData> notes {};
+    // Audio played at another speed or pitch, from a file made for the purpose; see Stretch.h
+    juce::String original {};          // the recording that file was made from; empty when `file` is the recording
+    double stretch = 1.0;              // length compared with the recording
+    double semitones = 0.0;
+    double bpm = 0.0;                  // the recording's own tempo; 0 if not known
 
     bool isMidi() const noexcept       { return file.isEmpty(); }
     juce::int64 getEnd() const noexcept { return start + length; }

@@ -34,6 +34,8 @@ public:
     /** The time signatures on offer. */
     static constexpr std::pair<int, int> signatures[] { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 5, 4 }, { 6, 4 }, { 7, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
     std::function<void (juce::int64)> onSeek;
+    /** See ArrangeEditor::onStretch. */
+    std::function<void (std::vector<StretchRequest>, const juce::String&, std::function<void (SessionData&)>)> onStretch;
     double playhead = 0.0;
 
 private:
@@ -42,6 +44,7 @@ private:
     static juce::String describe (const Tempo&);
     void showTempoMenu (juce::int64 bar);
     void editTempo (juce::int64 bar);
+    void changeTempo (const juce::String& name, const std::function<void (SessionData&)>&, bool audioFollows);
     SessionController& session;
     const TimelineView& view;
     bool settingLoop = false;

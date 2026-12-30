@@ -6,6 +6,7 @@
 #include "../PluginHost/PluginHost.h"
 #include "../AudioEditing/AudioImport.h"
 #include "../AudioEditing/ClipEditing.h"
+#include "../AudioEditing/Stretch.h"
 #include "../AudioEditing/Comping.h"
 #include "../AudioEditing/TimeGrid.h"
 #include <juce_events/juce_events.h>
@@ -73,6 +74,8 @@ public:
 
     /** Places imported audio on a track, or on new tracks if `trackId` is empty. */
     void addImportedAudio (const std::vector<ImportedAudio>&, const juce::String& trackId, juce::int64 position);
+    /** Swaps clips to files made by prepareStretch(), as one step with whatever `also` does. */
+    void applyStretches (const std::vector<StretchResult>&, const juce::String& undoName, const std::function<void (SessionData&)>& also = {});
     /** Adds an instrument track for each part of a .mid file. */
     juce::Result importMidiFile (const juce::File&, juce::int64 position);
     static juce::Result exportMidiFile (const ClipData&, const TempoMap&, const juce::File&);

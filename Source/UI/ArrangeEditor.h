@@ -37,12 +37,19 @@ public:
     std::function<void (juce::int64)> onSeek;
     std::function<void (const juce::String& clipId)> onOpenMidi;
     std::function<void (const juce::String& trackId)> onOpenTakes;
+    /** Makes the files, showing progress, then changes the clips together with `also`. */
+    std::function<void (std::vector<StretchRequest>, const juce::String& undoName, std::function<void (SessionData&)> also)> onStretch;
     std::function<void (const juce::Result&)> onProblem;
     juce::int64 playhead = 0;
 
 private:
     void run (const juce::String& name, const std::function<void (SessionData&, edit::Selection&)>&);
     void showMenu (juce::Component&);
+    juce::PopupMenu speedMenu (juce::Component&);
+    /** One request for each selected recording. */
+    void stretchSelected (const std::function<std::optional<StretchRequest> (const ClipData&)>&);
+    void askSpeed (juce::Component&);
+    void askTempo (juce::Component&);
     std::function<void (SessionData&)> currentDrag (juce::Point<float>, float rowHeight, bool snapping) const;
 
     SessionController& session;

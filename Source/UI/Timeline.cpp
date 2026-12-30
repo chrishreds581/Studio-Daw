@@ -63,10 +63,21 @@ void TimeRuler::showTempoMenu (juce::int64 bar)
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }
 
+void TimeRuler::changeTempo (const juce::String& name, const std::function<void (SessionData&)>& change, bool audioFollows)
+{
+    auto after = session.getData();
+    change (after);
+    auto requests = audioFollows ? edit::followTempo (session.getData(), after) : std::vector<StretchRequest>();
+    if (requests.empty())
+        session.edit (name, change);
+    else
+        onStretch (std::move (requests), name, change);
+}
+
 void TimeRuler::editTempo (juce::int64 bar)
 {
     const auto now = session.getGrid().map.atBar (bar).tempo;
-    auto* w = new juce::AlertWindow ("Tempo from bar " + juce::String (bar + 1), "Notes and the loop stay in their bars. Audio stays where it is in time.", juce::MessageBoxIconType::NoIcon, getTopLevelComponent());
+    auto* w = new juce::AlertWindow ("Tempo from bar " + juce::String (bar + 1), "Notes and the loop stay in their bars.", juce::MessageBoxIconType::NoIcon, getTopLevelComponent());
     w->addTextEditor ("bpm", juce::String (now.bpm, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."), "Beats per minute (20 to 400)");
     juce::StringArray names;
     int index = 0;
@@ -77,6 +88,7 @@ void TimeRuler::editTempo (juce::int64 bar)
     }
     w->addComboBox ("signature", names, "Time signature");
     w->getComboBoxComponent ("signature")->setSelectedItemIndex (index);
+    w->addComboBox ("audio", { "Stay as they are", "Stretch to follow, if their tempo is known" }, "Recordings");
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<TimeRuler> (this), w, bar] (int result)
@@ -85,7 +97,8 @@ void TimeRuler::editTempo (juce::int64 bar)
         if (safe == nullptr || result != 1 || bpm < 20.0 || bpm > 400.0)
             return;
         const auto [beats, unit] = signatures[(size_t) juce::jmax (0, w->getComboBoxComponent ("signature")->getSelectedItemIndex())];
-        safe->session.edit ("Tempo Change", [&, t = Tempo { bpm, beats, unit }] (SessionData& d) { edit::putTempoChange (d, (int) bar, t); });
+        safe->changeTempo ("Tempo Change", [bar, t = Tempo { bpm, beats, unit }] (SessionData& d) { edit::putTempoChange (d, (int) bar, t); },
+                           w->getComboBoxComponent ("audio")->getSelectedItemIndex() == 1);
     }), true);
     // The new window takes the keyboard a moment after it opens, so hand it to the box after that.
     for (int delay : { 0, 60, 200 })
@@ -306,6 +319,9 @@ void TrackRow::paintClip (juce::Graphics& g, const TrackData& t, const ClipData&
     }
 
     juce::String label = c.name.isNotEmpty() ? c.name : juce::File::createFileWithoutCheckingPath (c.file).getFileNameWithoutExtension();
+    if (c.original.isNotEmpty())
+        label = juce::File::createFileWithoutCheckingPath (c.original).getFileNameWithoutExtension() + "  " + juce::String (juce::roundToInt (100.0 / c.stretch)) + "%"
+              + (std::abs (c.semitones) < 0.005 ? juce::String() : (c.semitones > 0 ? " +" : " ") + juce::String (c.semitones, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + " st");
     if (c.reversed)                              label = "< " + label;
     if (! juce::exactlyEqual (c.gainDb, 0.0f))   label << "  " << (c.gainDb > 0 ? "+" : "") << juce::String (c.gainDb, 1) << " dB";
     g.setColour (base.contrasting (0.95f));

@@ -589,6 +589,18 @@ void SessionController::addImportedAudio (const std::vector<ImportedAudio>& file
     });
 }
 
+void SessionController::applyStretches (const std::vector<StretchResult>& results, const juce::String& name, const std::function<void (SessionData&)>& also)
+{
+    edit (name, [&] (SessionData& d)
+    {
+        if (also != nullptr)
+            also (d);
+        for (auto& r : results)
+            if (auto* c = edit::find (d, r.request.clip); c != nullptr && ! c->isMidi())
+                edit::applyStretch (*c, r);
+    });
+}
+
 juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64 position)
 {
     juce::FileInputStream stream (f);
@@ -1184,6 +1196,7 @@ bool SessionController::poll()
             c.sourceOffset = t.latency;
             c.length = length;
             c.fileLength = t.take->getFramesWritten();
+            c.bpm = data.getTempoMap().atSample ((double) c.start).tempo.bpm;
             edit::addRecording (*track, c, takeLoop, (juce::int64) (data.sampleRate * 0.005));
         }
         else

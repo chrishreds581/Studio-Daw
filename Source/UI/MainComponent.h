@@ -58,6 +58,7 @@ private:
     void openTakes (const juce::String& trackId);
     void showImportDialog();
     void importFiles (const juce::Array<juce::File>&, const juce::String& trackId, juce::int64 position);
+    void stretch (std::vector<StretchRequest>, const juce::String& undoName, std::function<void (SessionData&)> also);
     void showKeyboard();
     void showTuner();
     void showThemes();

@@ -227,6 +227,116 @@ bool ArrangeEditor::keyPressed (const juce::KeyPress& k, int64 at)
     return false;
 }
 
+static juce::String trimmed (double v, int places) { return juce::String (v, places).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."); }
+
+void ArrangeEditor::stretchSelected (const std::function<std::optional<StretchRequest> (const ClipData&)>& make)
+{
+    std::vector<StretchRequest> requests;
+    bool limited = false;
+    for (auto& id : selection)
+        if (const auto* c = edit::find (session.getData(), id); c != nullptr && ! c->isMidi())
+            if (const auto r = make (*c))
+            {
+                limited = limited || r->stretch < minStretch || r->stretch > maxStretch;
+                requests.push_back (*r);
+            }
+    if (limited)
+        return onProblem (juce::Result::fail ("That is too far to stretch. A recording can play at 25% to 400% of its own speed."));
+    if (! requests.empty())
+        onStretch (std::move (requests), "Speed and Pitch", {});
+}
+
+static void focusFirst (juce::AlertWindow* w, const char* box)
+{
+    // The new window takes the keyboard a moment after it opens, so hand it over after that.
+    for (int delay : { 0, 60, 200 })
+        juce::Timer::callAfterDelay (delay, [editor = juce::Component::SafePointer<juce::TextEditor> (w->getTextEditor (box))]
+        {
+            if (editor != nullptr && ! editor->hasKeyboardFocus (true)) { editor->grabKeyboardFocus(); editor->selectAll(); }
+        });
+}
+
+void ArrangeEditor::askSpeed (juce::Component& target)
+{
+    const ClipData* first = nullptr;
+    for (auto& id : selection)
+        if (const auto* c = edit::find (session.getData(), id); c != nullptr && ! c->isMidi()) { first = c; break; }
+    if (first == nullptr)
+        return;
+    auto* w = new juce::AlertWindow ("Speed and pitch", "Compared with the original recording. Best between 65% and 150%.", juce::MessageBoxIconType::NoIcon, target.getTopLevelComponent());
+    w->addTextEditor ("speed", trimmed (100.0 / first->stretch, 2), "Speed, % (25 to 400)");
+    w->addTextEditor ("pitch", trimmed (first->semitones, 2), "Pitch, semitones (-24 to 24)");
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, safe = juce::Component::SafePointer<juce::Component> (&target)] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const double speed = w->getTextEditorContents ("speed").getDoubleValue(), pitch = juce::jlimit (-maxSemitones, maxSemitones, w->getTextEditorContents ("pitch").getDoubleValue());
+        if (speed > 0.0)
+            stretchSelected ([=] (const ClipData& c) { return StretchRequest { c.id, 100.0 / speed, pitch }; });
+    }), true);
+    focusFirst (w, "speed");
+}
+
+void ArrangeEditor::askTempo (juce::Component& target)
+{
+    double known = 0.0;
+    for (auto& id : selection)
+        if (const auto* c = edit::find (session.getData(), id); c != nullptr && c->bpm > 0.0) known = c->bpm;
+    auto* w = new juce::AlertWindow ("The recording's own tempo", "It will then play at the song's tempo.", juce::MessageBoxIconType::NoIcon, target.getTopLevelComponent());
+    w->addTextEditor ("bpm", known > 0.0 ? trimmed (known, 2) : juce::String(), "Beats per minute, as recorded");
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, safe = juce::Component::SafePointer<juce::Component> (&target)] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+        const double bpm = w->getTextEditorContents ("bpm").getDoubleValue();
+        if (bpm < 20.0 || bpm > 400.0)
+            return onProblem (juce::Result::fail ("Enter a tempo from 20 to 400 beats per minute."));
+        stretchSelected ([map = session.getGrid().map, bpm] (const ClipData& c) { return StretchRequest { c.id, bpm / map.atSample ((double) c.start).tempo.bpm, c.semitones, bpm }; });
+    }), true);
+    focusFirst (w, "bpm");
+}
+
+juce::PopupMenu ArrangeEditor::speedMenu (juce::Component& target)
+{
+    const auto map = session.getGrid().map;
+    bool known = false, changed = false;
+    const ClipData* only = nullptr;
+    for (auto& id : selection)
+        if (const auto* c = edit::find (session.getData(), id); c != nullptr && ! c->isMidi())
+        {
+            only = c;
+            known = known || c->bpm > 0.0;
+            changed = changed || c->original.isNotEmpty();
+        }
+
+    juce::PopupMenu m;
+    const juce::Component::SafePointer<juce::Component> safe (&target);
+    m.addItem ("Set speed and pitch...", [this, safe] { if (safe != nullptr) askSpeed (*safe); });
+    m.addItem ("Match the song's tempo", known, false, [this, map] { stretchSelected ([&] (const ClipData& c) { return edit::matchTempo (c, map); }); });
+    m.addItem ("Set the recording's own tempo...", [this, safe] { if (safe != nullptr) askTempo (*safe); });
+    if (only != nullptr)
+    {
+        // The nearest whole number of bars to what it lasts now
+        const double from = map.toQuarter ((double) only->start), bar = TempoMap::quartersPerBar (map.atSample ((double) only->start).tempo);
+        const int bars = juce::jmax (1, juce::roundToInt ((map.toQuarter ((double) only->getEnd()) - from) / bar));
+        m.addItem ("Fit to " + juce::String (bars) + (bars == 1 ? " bar" : " bars"), [this, map, bars]
+        {
+            stretchSelected ([&] (const ClipData& c)
+            {
+                const double start = map.toQuarter ((double) c.start), length = map.toSample (start + bars * TempoMap::quartersPerBar (map.atSample ((double) c.start).tempo)) - (double) c.start;
+                return StretchRequest { c.id, c.stretch * length / (double) c.length, c.semitones };
+            });
+        });
+    }
+    m.addSeparator();
+    m.addItem ("Back to the original", changed, false, [this] { stretchSelected ([] (const ClipData& c) { return StretchRequest { c.id, 1.0, 0.0 }; }); });
+    return m;
+}
+
 void ArrangeEditor::showMenu (juce::Component& target)
 {
     const auto at = playhead;
@@ -278,6 +388,7 @@ void ArrangeEditor::showMenu (juce::Component& target)
         m.addSubMenu ("Clip gain", gain, any);
         m.addItem ("Crossfade with the clip underneath", any, false, [this] { run ("Crossfade", [] (SessionData& d, edit::Selection& s) { edit::crossfade (d, s); }); });
         m.addItem ("Remove fades", any, false, [this] { run ("Remove Fades", [] (SessionData& d, edit::Selection& s) { edit::setFades (d, s, 0, 0); }); });
+        m.addSubMenu ("Speed and pitch", speedMenu (target), any);
         m.addItem ("Reverse", any, false, [this] { run ("Reverse", [] (SessionData& d, edit::Selection& s) { edit::reverse (d, s); }); });
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withMousePosition());

@@ -32,6 +32,19 @@ FetchContent_Declare(JUCE
     GIT_TAG ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a)   # 9.0.7
 FetchContent_MakeAvailable(JUCE)
 
+# Time-stretching and pitch shifting: headers only.
+FetchContent_Declare(STRETCH
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG a670068d9aeb64913331d5cc29337b19a457a7df     # 1.4.0
+    SOURCE_SUBDIR none)
+FetchContent_Declare(STRETCH_LINEAR
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG de55e6a50ffcf6f8f43f649692d94691c7025151     # 0.6.4
+    SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(STRETCH STRETCH_LINEAR)
+add_library(sf_stretch INTERFACE)
+target_include_directories(sf_stretch SYSTEM INTERFACE "${stretch_SOURCE_DIR}/include" "${stretch_linear_SOURCE_DIR}/include")
+
 # The MP3 encoder. Only its library is built, with our own short configuration in place of its configure script.
 FetchContent_Declare(LAME
     GIT_REPOSITORY https://github.com/rbrito/lame.git
@@ -60,6 +73,7 @@ set(SF_CORE_SOURCES
     Source/AudioEditing/AudioImport.cpp
     Source/AudioEditing/ClipEditing.cpp
     Source/AudioEditing/Comping.cpp
+    Source/AudioEditing/Stretch.cpp
     Source/AudioEngine/AudioEngine.cpp
     Source/AudioEngine/DeviceController.cpp
     Source/AudioEngine/PlaybackStream.cpp
@@ -120,7 +134,7 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # In Xcode, offer the app itself, at full speed, instead of a list of every internal target.
@@ -129,10 +143,10 @@ set_target_properties(StudioForgePro PROPERTIES XCODE_GENERATE_SCHEME ON XCODE_S
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Tests/TempoTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Tests/TempoTests.cpp Tests/StretchTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)

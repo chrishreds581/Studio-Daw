@@ -52,6 +52,13 @@ static var clipToVar (const ClipData& c)
     if (c.fadeOut != 0)         o->setProperty ("fadeOut", c.fadeOut);
     if (c.reversed)             o->setProperty ("reversed", true);
     if (c.name.isNotEmpty())    o->setProperty ("name", c.name);
+    if (c.original.isNotEmpty())
+    {
+        o->setProperty ("original", c.original);
+        o->setProperty ("stretch", c.stretch);
+        o->setProperty ("semitones", c.semitones);
+    }
+    if (c.bpm > 0.0)            o->setProperty ("bpm", c.bpm);
     if (c.isMidi())
     {
         juce::Array<var> notes;
@@ -76,6 +83,13 @@ static ClipData clipFromVar (const var& cv)
     c.fadeOut      = (juce::int64) cv["fadeOut"];
     c.reversed     = (bool) cv["reversed"];
     c.name         = cv["name"].toString();
+    c.original     = cv["original"].toString();
+    if (c.original.isNotEmpty())
+    {
+        c.stretch   = juce::jlimit (0.25, 4.0, (double) cv["stretch"]);
+        c.semitones = juce::jlimit (-24.0, 24.0, (double) cv["semitones"]);
+    }
+    c.bpm          = juce::jlimit (0.0, 400.0, (double) cv["bpm"]);
     if (auto* notes = cv["notes"].getArray())
         for (auto& n : *notes)
             c.notes.push_back ({ (double) item (n, 0), (double) item (n, 1), juce::jlimit (0, 127, (int) item (n, 2)), juce::jlimit (1, 127, (int) item (n, 3)) });
