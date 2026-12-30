@@ -241,7 +241,7 @@ void PluginHost::setFavourite (const juce::PluginDescription& d, bool on)
     sendChangeMessage();
 }
 
-std::shared_ptr<PluginSlot> PluginHost::load (const juce::PluginDescription& d, double rate, juce::String& error)
+std::shared_ptr<PluginSlot> PluginHost::load (const juce::PluginDescription& d, double rate, juce::String& error, bool withSidechain)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
@@ -254,7 +254,7 @@ std::shared_ptr<PluginSlot> PluginHost::load (const juce::PluginDescription& d, 
     loadingMarker.getParentDirectory().createDirectory();
     loadingMarker.replaceWithText (d.fileOrIdentifier);
 
-    auto slot = PluginSlot::create (formats.createPluginInstance (d, rate, PluginSlot::maxBlock, error), rate, d.isInstrument, error);
+    auto slot = PluginSlot::create (formats.createPluginInstance (d, rate, PluginSlot::maxBlock, error), rate, d.isInstrument, error, withSidechain);
     if (slot == nullptr && error.isEmpty())
         error = d.name + " couldn't be loaded.";
 

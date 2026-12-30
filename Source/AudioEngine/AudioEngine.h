@@ -115,7 +115,7 @@ public:
         With `record`, takes in the current plan capture from `position`, after `countIn` frames of clicks.
         False if no device is running. */
     bool play (juce::int64 position, bool record = false, int countIn = 0);
-    /** Used from the next play(). Recording never loops. */
+    /** Used from the next play(). A recording goes round it too, as one continuous take. */
     void setLoop (Loop l) noexcept                  { loop = l; }
     void setTempo (Tempo) noexcept;
     std::atomic<bool> metronome { false };

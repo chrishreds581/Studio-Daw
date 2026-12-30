@@ -21,8 +21,10 @@ struct Preset { const char* name; std::vector<std::pair<const char*, float>> val
 class BuiltIn : public juce::AudioPluginInstance
 {
 public:
-    BuiltIn (const juce::PluginDescription& d, std::vector<ParamSpec> s, std::vector<Preset> p)
+    BuiltIn (const juce::PluginDescription& d, std::vector<ParamSpec> s, std::vector<Preset> p, bool canListen = false)
         : AudioPluginInstance (d.isInstrument ? BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())
+                                              : canListen ? BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
+                                                                             .withOutput ("Out", juce::AudioChannelSet::stereo())
                                               : BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
           specs (std::move (s)), presets (std::move (p)), description (d)
     {
@@ -62,7 +64,8 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& l) const override 
     {
-        return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() && (description.isInstrument || l.getMainInputChannelSet() == juce::AudioChannelSet::stereo());
+        return l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo() && (description.isInstrument || l.getMainInputChannelSet() == juce::AudioChannelSet::stereo())
+            && (l.inputBuses.size() < 2 || l.inputBuses[1].isDisabled() || l.inputBuses[1] == juce::AudioChannelSet::stereo());
     }
     double getTailLengthSeconds() const override               { return 2.0; }
     bool acceptsMidi() const override                          { return description.isInstrument; }

@@ -17,6 +17,7 @@ public:
         testSolo();
         testVca();
         testAlignment();
+        testDucking();
         testCurves();
         testAutomation();
         testPluginAutomation();
@@ -209,6 +210,34 @@ private:
             expectEquals (mix.getNumSamples(), 90000);
             check ({ mix.getReadPointer (0), mix.getReadPointer (0) + mix.getNumSamples() }, 0, expected, "export", 1.0e-5f);
         }
+    }
+
+    void testDucking()
+    {
+        beginTest ("Our own compressors and gate follow a sidechain, and only then");
+        PluginHost host (folder);
+        for (const char* title : { "581 Compressor", "581 Gate", "581 FET Compressor", "581 Opto Compressor", "581 Bus Compressor" })
+        {
+            Rig rig (48000.0, 2, 0, 0, &host);
+            const auto pad = addSignal (rig, 90000, 0, 0.0f), kick = addSignal (rig, 90000, 1, 0.0f);
+            // The kick only plays in the second half, and isn't heard itself
+            rig.session.edit ("Trim", [&] (SessionData& d) { for (auto& t : d.tracks) if (t.id == kick) { t.clips[0].start = 45000; t.clips[0].length = 45000; t.mute = true; } });
+            const juce::PluginDescription* found = nullptr;
+            const auto all = getBuiltInEffects();
+            for (auto& d : all) if (d.name == title) found = &d;
+            expect (found != nullptr, title);
+            if (found == nullptr) continue;
+            expect (rig.session.addPlugin (pad, *found).wasOk());
+            const auto power = [] (const std::vector<float>& v, int from, int to) { double s = 0; for (int i = from; i < to; ++i) s += v[(size_t) i] * v[(size_t) i]; return 10.0 * std::log10 (s / (to - from) + 1.0e-12); };
+            const auto alone = listen (rig, 0, 85000);
+            expectWithinAbsoluteError (power (alone, 60000, 85000) - power (alone, 20000, 44000), 0.0, 0.6, title);
+            expect (rig.session.setSidechain (pad, 0, kick).wasOk(), title);
+            const auto ducked = listen (rig, 0, 85000);
+            const double change = power (ducked, 60000, 85000) - power (ducked, 20000, 44000);
+            if (juce::String (title).contains ("Gate")) expect (change > 20.0, juce::String (title) + juce::String (change));         // opened by it
+            else                                       expect (change < -1.5, juce::String (title) + " " + juce::String (change));   // pushed down by it
+        }
+        expect (! mix::canSidechain (SessionData(), "nobody", "master"));
     }
 
     void testCurves()

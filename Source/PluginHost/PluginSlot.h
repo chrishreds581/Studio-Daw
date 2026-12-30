@@ -16,7 +16,8 @@ public:
     static constexpr int maxBlock = 1024;
 
     /** Returns null and fills `error` if the plugin can't work in the wanted role. */
-    static std::shared_ptr<PluginSlot> create (std::unique_ptr<juce::AudioPluginInstance>, double sampleRate, bool asInstrument, juce::String& error);
+    static std::shared_ptr<PluginSlot> create (std::unique_ptr<juce::AudioPluginInstance>, double sampleRate, bool asInstrument, juce::String& error,
+                                               bool withSidechain = false);
     ~PluginSlot() override;
 
     /** Must not run while process() might. */
@@ -43,6 +44,12 @@ public:
 
     juce::AudioPluginInstance& getPlugin() noexcept { return *plugin; }
 
+    /** Whether the plugin has a second input to listen to, and whether it was created with it switched on. */
+    bool canSidechain() const               { return plugin->getBusCount (true) > 1; }
+    bool hasSidechain() const noexcept      { return keyed; }
+    /** Audio thread: add to this what the plugin should hear at its next process(), which then empties it. */
+    float* getSidechain (int channel) noexcept { return key[channel].data(); }
+
 private:
     explicit PluginSlot (std::unique_ptr<juce::AudioPluginInstance>);
     void audioProcessorParameterChanged (juce::AudioProcessor*, int index, float) override { edited.store (true); lastTouched.store (index); }
@@ -54,6 +61,8 @@ private:
     juce::MidiBuffer midi;
     std::vector<float> dry[2];                 // power-of-two ring holding the delayed input
     size_t dryWrite = 0;
+    std::vector<float> key[2];
+    bool keyed = false;
     float wet = 1.0f, wetStep = 0.01f;
     double preparedRate = 0.0;
     std::atomic<int> latency { 0 }, lastTouched { -1 };

@@ -211,6 +211,10 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     editor.onProblem = [this] (const juce::Result& r) { report (r); };
     pianoRoll.onClose = [this] { openNotes ({}); };
     addChildComponent (pianoRoll);
+    takesEditor.onClose = [this] { openTakes ({}); };
+    takesEditor.onSeek = [this] (juce::int64 position) { seek (position); };
+    editor.onOpenTakes = [this] (const juce::String& id) { openTakes (id); };
+    addChildComponent (takesEditor);
     button (zoomOut,        "Zoom out", [this] { zoom (0.7, getPlayheadSeconds()); });
     button (zoomIn,         "Zoom in", [this] { zoom (1.0 / 0.7, getPlayheadSeconds()); });
     button (rewind,         "Return to start (Enter)", [this] { seek (0); });
@@ -615,8 +619,24 @@ void MainComponent::toggleLoop()
     session.setLoop (! d.loopOn, loop);
 }
 
+void MainComponent::openTakes (const juce::String& id)
+{
+    const bool show = id.isNotEmpty() && ! (takesEditor.isVisible() && takesEditor.getTrackId() == id);
+    if (show)
+    {
+        openNotes ({});
+        setPage (Page::arrange);
+        takesEditor.open (id);
+    }
+    takesEditor.setVisible (show);
+    resized();
+    repaint();
+}
+
 void MainComponent::openNotes (const juce::String& id)
 {
+    if (id.isNotEmpty())
+        takesEditor.setVisible (false);
     if (id.isEmpty())
     {
         session.setPreviewTrack ({});
@@ -918,6 +938,8 @@ void MainComponent::scrollBarMoved (juce::ScrollBar*, double newStart)
     view.start = juce::jmax (0.0, newStart);
     ruler.repaint();
     rowHolder.repaint();
+    if (takesEditor.isVisible())
+        takesEditor.repaint();
 }
 
 void MainComponent::viewChanged()
@@ -928,6 +950,8 @@ void MainComponent::viewChanged()
     scroll.setCurrentRange (view.start, width, juce::dontSendNotification);
     ruler.repaint();
     rowHolder.repaint();
+    if (takesEditor.isVisible())
+        takesEditor.repaint();
 }
 
 void MainComponent::setPage (Page p)
@@ -992,6 +1016,8 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
     refreshRows();
     mastering.refresh();
     pianoRoll.refresh();
+    if (takesEditor.isVisible())
+        takesEditor.refresh();
     viewChanged();
 }
 
@@ -1078,6 +1104,8 @@ void MainComponent::timerCallback()
     editor.playhead = engine.getPosition();
     if (pianoRoll.isVisible())
         pianoRoll.setPlayhead (engine.getPosition());
+    if (takesEditor.isVisible())
+        takesEditor.setPlayhead (getPlayheadSeconds());
 
     if (rolling)
     {
@@ -1232,6 +1260,7 @@ void MainComponent::resized()
     if (page != Page::arrange)
     {
         pianoRoll.setVisible (false);
+        takesEditor.setVisible (false);
         if (page == Page::mix) console.setBounds (r);
         else                   mastering.setBounds (r);
         return;
@@ -1242,6 +1271,11 @@ void MainComponent::resized()
     {
         console.setVisible (false);
         pianoRoll.setBounds (r.removeFromBottom (juce::jmin (consoleHeight + 40, r.getHeight() - 170)).withTrimmedTop (3));
+    }
+    else if (takesEditor.isVisible())
+    {
+        console.setVisible (false);
+        takesEditor.setBounds (r.removeFromBottom (juce::jmin (consoleHeight + 40, takesEditor.getWantedHeight(), r.getHeight() - 170)).withTrimmedTop (3));
     }
     else if (console.isVisible())
         console.setBounds (r.removeFromBottom (juce::jmin (consoleHeight, r.getHeight() - 170)).withTrimmedTop (3));

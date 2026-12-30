@@ -50,6 +50,7 @@ struct Route
     int wait = 0;                                  // length of `delay`
     std::shared_ptr<DelayLine> delay;              // null when none is needed
     Curve level;                                   // dB; empty when not automated
+    std::shared_ptr<PluginSlot> key;               // for a sidechain: the plugin that listens
 };
 
 /** A track's automation. */

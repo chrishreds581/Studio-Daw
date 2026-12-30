@@ -22,6 +22,10 @@ static bool feeds (const SessionData& d, int from, int to, int depth = 0)
     for (auto& s : t.sends)
         if (const int o = indexOf (d, s.target); o >= 0 && feeds (d, o, to, depth + 1))
             return true;
+    for (size_t i = 0; i < d.tracks.size(); ++i)
+        for (auto& p : d.tracks[i].inserts)
+            if (p.sidechain == t.id && feeds (d, (int) i, to, depth + 1))
+                return true;
     return false;
 }
 
@@ -31,11 +35,17 @@ bool canRoute (const SessionData& d, const juce::String& from, const juce::Strin
     return a >= 0 && b >= 0 && d.tracks[(size_t) b].isBus && ! d.tracks[(size_t) a].isVca && ! feeds (d, b, a);
 }
 
+bool canSidechain (const SessionData& d, const juce::String& from, const juce::String& to)
+{
+    const int a = indexOf (d, from), b = indexOf (d, to);
+    return a >= 0 && ! d.tracks[(size_t) a].isVca && (to == d.master.id || (b >= 0 && b != a && ! d.tracks[(size_t) b].isVca && ! feeds (d, b, a)));
+}
+
 void tidy (SessionData& d)
 {
     // Reconnect one at a time, so the first of a set of circular connections survives.
     auto wanted = d.tracks;
-    for (auto& t : d.tracks) { t.output.clear(); t.sends.clear(); }
+    for (auto& t : d.tracks) { t.output.clear(); t.sends.clear(); for (auto& p : t.inserts) p.sidechain.clear(); }
     for (size_t i = 0; i < d.tracks.size(); ++i)
     {
         auto& t = d.tracks[i];
@@ -47,6 +57,14 @@ void tidy (SessionData& d)
         if (const int v = indexOf (d, t.vca); v < 0 || ! d.tracks[(size_t) v].isVca || t.isVca)
             t.vca.clear();
     }
+
+    for (size_t i = 0; i < d.tracks.size(); ++i)
+        for (size_t k = 0; k < d.tracks[i].inserts.size(); ++k)
+            if (const auto& from = wanted[i].inserts[k].sidechain; canSidechain (d, from, d.tracks[i].id))
+                d.tracks[i].inserts[k].sidechain = from;
+    for (auto& p : d.master.inserts)
+        if (! canSidechain (d, p.sidechain, d.master.id))
+            p.sidechain.clear();
 
     const auto prune = [] (TrackData& t)
     {
@@ -65,7 +83,7 @@ void tidy (SessionData& d)
     prune (d.master);
 }
 
-Graph build (const SessionData& d, const std::vector<int>& own, int masterLatency)
+Graph build (const SessionData& d, const std::vector<int>& own, int masterLatency, const std::function<int (int, int)>& before)
 {
     const int count = (int) d.tracks.size();
     Graph g;
@@ -78,6 +96,18 @@ Graph build (const SessionData& d, const std::vector<int>& own, int masterLatenc
         for (int s = 0; s < (int) t.sends.size(); ++s)
             if (const int to = indexOf (d, t.sends[(size_t) s].target); to >= 0)
                 g.edges.push_back ({ i, to, s });
+    }
+
+    for (int i = -1; i < count; ++i)
+    {
+        const auto& inserts = i < 0 ? d.master.inserts : d.tracks[(size_t) i].inserts;
+        for (int k = 0; k < (int) inserts.size(); ++k)
+            if (const int from = indexOf (d, inserts[(size_t) k].sidechain); from >= 0)
+            {
+                Edge e { from, i, -1 };
+                e.insert = k;
+                g.edges.push_back (e);
+            }
     }
 
     // Order: repeatedly take whatever has no unplaced input.
@@ -95,13 +125,17 @@ Graph build (const SessionData& d, const std::vector<int>& own, int masterLatenc
 
     // Latency from each fader to the output, working back from the end.
     g.downstream.assign ((size_t) count, 0);
-    const auto arrival = [&] (int node) { return node == Edge::master ? masterLatency : own[(size_t) node] + g.downstream[(size_t) node]; };
+    const auto arrival = [&] (const Edge& e)
+    {
+        const int whole = e.to == Edge::master ? masterLatency : own[(size_t) e.to] + g.downstream[(size_t) e.to];
+        return e.insert >= 0 && before != nullptr ? whole - before (e.to, e.insert) : whole;
+    };
     for (auto i = g.order.rbegin(); i != g.order.rend(); ++i)
         for (auto& e : g.edges)
             if (e.from == *i)
-                g.downstream[(size_t) *i] = juce::jmax (g.downstream[(size_t) *i], arrival (e.to));
+                g.downstream[(size_t) *i] = juce::jmax (g.downstream[(size_t) *i], arrival (e));
     for (auto& e : g.edges)
-        e.delay = g.downstream[(size_t) e.from] - arrival (e.to);
+        e.delay = g.downstream[(size_t) e.from] - arrival (e);
 
     // Solo: hear a connection if it carries a soloed channel onward, or leads to one.
     std::vector<bool> carries ((size_t) count, false), leads ((size_t) count, false);
@@ -113,14 +147,14 @@ Graph build (const SessionData& d, const std::vector<int>& own, int masterLatenc
     {
         for (int i : g.order)
             for (auto& e : g.edges)
-                if (e.to == i && carries[(size_t) e.from])
+                if (e.insert < 0 && e.to == i && carries[(size_t) e.from])
                     carries[(size_t) i] = true;
         for (auto i = g.order.rbegin(); i != g.order.rend(); ++i)
             for (auto& e : g.edges)
-                if (e.to == *i && leads[(size_t) *i])
+                if (e.insert < 0 && e.to == *i && leads[(size_t) *i])
                     leads[(size_t) e.from] = true;
         for (auto& e : g.edges)
-            e.open = carries[(size_t) e.from] || (e.to >= 0 && leads[(size_t) e.to]);
+            e.open = e.insert >= 0 || carries[(size_t) e.from] || (e.to >= 0 && leads[(size_t) e.to]);
     }
     return g;
 }

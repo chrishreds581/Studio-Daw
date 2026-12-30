@@ -59,6 +59,7 @@ set(SF_DEFINITIONS
 set(SF_CORE_SOURCES
     Source/AudioEditing/AudioImport.cpp
     Source/AudioEditing/ClipEditing.cpp
+    Source/AudioEditing/Comping.cpp
     Source/AudioEngine/AudioEngine.cpp
     Source/AudioEngine/DeviceController.cpp
     Source/AudioEngine/PlaybackStream.cpp
@@ -113,7 +114,7 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
     Source/UI/PianoRoll.cpp
     Source/UI/PluginUi.cpp
     Source/UI/ThemePanel.cpp
-    Source/UI/Timeline.cpp
+    Source/UI/Timeline.cpp Source/UI/TakesEditor.cpp
     Source/UI/TrackControls.cpp
     Source/UI/TunerWindow.cpp)
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
@@ -128,7 +129,7 @@ set_target_properties(StudioForgePro PROPERTIES XCODE_GENERATE_SCHEME ON XCODE_S
 # --- Tests -------------------------------------------------------------------
 enable_testing()
 juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
-target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
+target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS})
 target_link_libraries(StudioForgeTests
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame
@@ -165,6 +166,6 @@ endforeach()
 add_test(NAME Milestone1 COMMAND StudioForgeTests)
 
 if(SF_WARNINGS_AS_ERRORS)
-    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/ExportPanel.cpp Source/UI/MasteringView.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
+    set_source_files_properties(${SF_CORE_SOURCES} Source/UI/ArrangeEditor.cpp Source/UI/MainComponent.cpp Source/UI/ExportPanel.cpp Source/UI/MasteringView.cpp Source/UI/MixerUi.cpp Source/UI/PianoRoll.cpp Source/UI/PluginUi.cpp Source/UI/Timeline.cpp Source/UI/TakesEditor.cpp Source/UI/TrackControls.cpp Source/UI/TunerWindow.cpp
         Source/Themes/StudioLookAndFeel.cpp Source/Themes/Theme.cpp Source/UI/ThemePanel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>")
 endif()

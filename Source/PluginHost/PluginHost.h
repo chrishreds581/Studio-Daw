@@ -48,7 +48,7 @@ public:
 
     // Loading ----------------------------------------------------------------
     /** Message thread. Returns null and fills `error` on failure. */
-    std::shared_ptr<PluginSlot> load (const juce::PluginDescription&, double sampleRate, juce::String& error);
+    std::shared_ptr<PluginSlot> load (const juce::PluginDescription&, double sampleRate, juce::String& error, bool withSidechain = false);
 
 private:
     static constexpr auto scannerFlag = "--inspect-plugin";

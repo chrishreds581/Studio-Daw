@@ -25,8 +25,11 @@ public:
         if (b.getNumSamples() == 0)
             return;
         update();
+        const bool listening = getBusCount (true) > 1 && getChannelCountOfBus (true, 1) == 2 && b.getNumChannels() >= 4;
+        key[0] = listening ? b.getReadPointer (2) : nullptr;
+        key[1] = listening ? b.getReadPointer (3) : nullptr;
         process (b.getWritePointer (0), b.getWritePointer (1), b.getNumSamples());
-        if (const float p = b.getMagnitude (0, b.getNumSamples()); p > loudest.load (std::memory_order_relaxed))
+        if (const float p = juce::jmax (b.getMagnitude (0, 0, b.getNumSamples()), b.getMagnitude (1, 0, b.getNumSamples())); p > loudest.load (std::memory_order_relaxed))
             loudest.store (p, std::memory_order_relaxed);
 
         // Bad input can't be allowed to stay in the filters for ever.
@@ -44,6 +47,8 @@ public:
 
 protected:
     virtual void process (float* l, float* r, int n) noexcept = 0;       // in place
+    /** What another track is sending to this plugin's sidechain, or null when it should listen to its own input. */
+    const float* key[2] {};
     void showReduction (float db) noexcept { if (db > reduction.load (std::memory_order_relaxed)) reduction.store (db, std::memory_order_relaxed); }
 
 private:

@@ -103,6 +103,10 @@ TrackRow::TrackRow (PluginUi& p, ArrangeEditor& e, juce::String trackId, int ind
     automation.setTooltip ("Show automation. Click the line to add a point, drag to move it, right-click to remove it.");
     automation.onClick = [this] { session.editTrack (id, [this] (TrackData& t) { t.shownLane = automation.getToggleState() ? "gain" : ""; }); };
     addAndMakeVisible (automation);
+    takes.setWantsKeyboardFocus (false);
+    takes.setTooltip ("Takes recorded on this track. Click to choose the best parts.");
+    takes.onClick = [this] { juce::NullCheckedInvocation::invoke (editor.onOpenTakes, id); };
+    addChildComponent (takes);
     laneChooser.setWantsKeyboardFocus (false);
     laneChooser.setTooltip ("What the line controls");
     look::follow (laneChooser, juce::TextButton::buttonColourId, [] { return colours::field; });
@@ -121,6 +125,8 @@ void TrackRow::refresh (const juce::StringArray& inputs, bool recording)
     {
         plugins.setToggleState (! t->inserts.empty(), juce::dontSendNotification);
         plugins.setVisible (! t->isVca);
+        takes.setVisible (! t->takes.empty());
+        takes.setButtonText ("T" + juce::String (t->takes.size()));
         const bool lane = t->shownLane.isNotEmpty();
         automation.setToggleState (lane, juce::dontSendNotification);
         write.setVisible (lane);
@@ -316,6 +322,11 @@ void TrackRow::resized()
     auto top = r.removeFromTop (24);
     for (auto* b : { &monitor, &arm, &solo, &mute })
         b->setBounds (top.removeFromRight (25));
+    if (takes.isVisible())
+    {
+        top.removeFromRight (3);
+        takes.setBounds (top.removeFromRight (30));
+    }
     name.setBounds (top);
 
     r.removeFromTop (6);

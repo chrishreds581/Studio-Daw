@@ -203,7 +203,8 @@ public:
                     { "Vocal", { { "thr", -22.0f }, { "rat", 3.5f }, { "att", 6.0f }, { "rel", 120.0f }, { "gai", 4.0f } } },
                     { "Drum punch", { { "thr", -18.0f }, { "rat", 4.0f }, { "att", 25.0f }, { "rel", 80.0f }, { "gai", 3.0f } } },
                     { "Bus glue", { { "thr", -14.0f }, { "rat", 2.0f }, { "att", 30.0f }, { "rel", 250.0f }, { "hpf", 90.0f }, { "kne", 10.0f } } },
-                    { "Parallel smash", { { "thr", -35.0f }, { "rat", 12.0f }, { "att", 1.0f }, { "rel", 60.0f }, { "gai", 12.0f }, { "mix", 35.0f } } } }) {}
+                    { "Parallel smash", { { "thr", -35.0f }, { "rat", 12.0f }, { "att", 1.0f }, { "rel", 60.0f }, { "gai", 12.0f }, { "mix", 35.0f } } },
+                    { "Duck under another track", { { "thr", -30.0f }, { "rat", 6.0f }, { "att", 2.0f }, { "rel", 160.0f } } } }, true) {}
     std::unique_ptr<juce::Component> createDisplay() override { return std::make_unique<ReductionMeter> (*this); }
 
     /** Reduction in dB for a steady level, with a soft corner. */
@@ -233,7 +234,8 @@ private:
         float most = 0.0f;
         for (int i = 0; i < n; ++i)
         {
-            const float a = filtered ? side.process (0, l[i]) : l[i], b = filtered ? side.process (1, r[i]) : r[i];
+            const float heardL = key[0] != nullptr ? key[0][i] : l[i], heardR = key[1] != nullptr ? key[1][i] : r[i];
+            const float a = filtered ? side.process (0, heardL) : heardL, b = filtered ? side.process (1, heardR) : heardR;
             const float wanted = curve (toDb (juce::jmax (std::abs (a), std::abs (b))), threshold, ratio, knee);
             held = juce::jmax (wanted, release * held + (1.0f - release) * wanted);       // falls slowly...
             smooth = attack * smooth + (1.0f - attack) * held;                            // ...and rises at the attack time
@@ -260,7 +262,7 @@ public:
                   { { "High-gain guitar", { { "thr", -48.0f }, { "rel", 60.0f }, { "hld", 25.0f } } },
                     { "Tight djent", { { "thr", -38.0f }, { "att", 0.2f }, { "hld", 8.0f }, { "rel", 18.0f }, { "hys", 4.0f } } },
                     { "Snare", { { "thr", -30.0f }, { "att", 0.1f }, { "hld", 60.0f }, { "rel", 120.0f }, { "rng", 30.0f } } },
-                    { "Room noise", { { "thr", -55.0f }, { "rng", 15.0f }, { "att", 3.0f }, { "hld", 150.0f }, { "rel", 300.0f } } } }) {}
+                    { "Room noise", { { "thr", -55.0f }, { "rng", 15.0f }, { "att", 3.0f }, { "hld", 150.0f }, { "rel", 300.0f } } } }, true) {}
     std::unique_ptr<juce::Component> createDisplay() override { return std::make_unique<ReductionMeter> (*this); }
 
 private:
@@ -274,7 +276,7 @@ private:
         const int hold = (int) (0.001 * get (4) * rate);
         for (int i = 0; i < n; ++i)
         {
-            level = juce::jmax (std::abs (l[i]), std::abs (r[i]), level * fall);
+            level = juce::jmax (std::abs (key[0] != nullptr ? key[0][i] : l[i]), std::abs (key[1] != nullptr ? key[1][i] : r[i]), level * fall);
             if (level >= up)                { open = true; holdLeft = hold; }
             else if (open && level >= down) { holdLeft = hold; }
             else if (open && --holdLeft < 0) open = false;

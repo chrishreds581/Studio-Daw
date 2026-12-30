@@ -4,7 +4,7 @@ namespace sf
 {
 PluginSlot::PluginSlot (std::unique_ptr<juce::AudioPluginInstance> p) : plugin (std::move (p)) {}
 
-std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPluginInstance> instance, double rate, bool asInstrument, juce::String& error)
+std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPluginInstance> instance, double rate, bool asInstrument, juce::String& error, bool withSidechain)
 {
     using Set = juce::AudioChannelSet;
 
@@ -23,20 +23,27 @@ std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPlugi
         return {};
     }
 
-    // Prefer stereo, then a mono input (common for amps), then plain mono. Sidechains and extra outputs stay off.
+    if (withSidechain && instance->getBusCount (true) < 2)
+    {
+        error = instance->getName() + " has no sidechain input.";
+        return {};
+    }
+
+    // Prefer stereo, then a mono input (common for amps), then plain mono. Extra outputs stay off.
     bool accepted = false;
-    for (auto [in, out] : { std::pair (Set::stereo(), Set::stereo()), std::pair (Set::mono(), Set::stereo()), std::pair (Set::mono(), Set::mono()) })
+    for (const auto& side : { Set::stereo(), Set::mono() })
+      for (auto [in, out] : { std::pair (Set::stereo(), Set::stereo()), std::pair (Set::mono(), Set::stereo()), std::pair (Set::mono(), Set::mono()) })
     {
         if (asInstrument)
             in = Set::disabled();
 
         auto layout = instance->getBusesLayout();
         for (int i = 0; i < layout.inputBuses.size(); ++i)
-            layout.inputBuses.getReference (i) = i == 0 ? in : Set::disabled();
+            layout.inputBuses.getReference (i) = i == 0 ? in : i == 1 && withSidechain ? side : Set::disabled();
         for (int i = 0; i < layout.outputBuses.size(); ++i)
             layout.outputBuses.getReference (i) = i == 0 ? out : Set::disabled();
 
-        if ((accepted = instance->setBusesLayout (layout)))
+        if (accepted || (accepted = instance->setBusesLayout (layout)))
             break;
     }
 
@@ -44,7 +51,7 @@ std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPlugi
     if (! accepted)
     {
         const int in = instance->getMainBusNumInputChannels(), out = instance->getMainBusNumOutputChannels();
-        accepted = (asInstrument || (in >= 1 && in <= 2)) && out >= 1 && out <= 2;
+        accepted = (asInstrument || (in >= 1 && in <= 2)) && out >= 1 && out <= 2 && (! withSidechain || instance->getChannelCountOfBus (true, 1) > 0);
     }
 
     if (! accepted)
@@ -54,6 +61,7 @@ std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPlugi
     }
 
     std::shared_ptr<PluginSlot> slot (new PluginSlot (std::move (instance)));
+    slot->keyed = withSidechain;
     slot->prepare (rate);
     slot->plugin->addListener (slot.get());
     return slot;
@@ -83,6 +91,8 @@ void PluginSlot::prepare (double rate)
     midi.ensureSize (16384);
     for (auto& d : dry)
         d.assign ((size_t) juce::nextPowerOfTwo ((int) rate + maxBlock), 0.0f);      // up to a second of latency
+    for (auto& k : key)
+        k.assign (maxBlock, 0.0f);
     dryWrite = 0;
     wet = bypassed.load() ? 0.0f : 1.0f;
     wetStep = (float) (1.0 / (0.01 * rate));
@@ -129,6 +139,17 @@ void PluginSlot::process (float* left, float* right, int n, const juce::MidiBuff
     {
         view.copyFrom (0, 0, left, n);
         view.copyFrom (1, 0, right, n);
+    }
+
+    if (keyed)
+    {
+        const int channels = plugin->getChannelCountOfBus (true, 1);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            if (channels > 0)
+                view.addFrom (plugin->getChannelIndexInProcessBlockBuffer (true, 1, juce::jmin (ch, channels - 1)), 0, key[ch].data(), n, channels == 1 ? 0.5f : 1.0f);
+            juce::FloatVectorOperations::clear (key[ch].data(), n);
+        }
     }
 
     bool ran = false;

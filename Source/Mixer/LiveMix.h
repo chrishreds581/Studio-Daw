@@ -29,7 +29,12 @@ public:
     void touchSend (const juce::String& track, const juce::String& bus, bool);
 
 private:
-    static juce::String key (const TrackData& t, int send) { return send < 0 ? t.id : t.id + ">" + t.sends[(size_t) send].target; }
+    static juce::String key (const SessionData& d, const mix::Edge& e)
+    {
+        const auto& t = d.tracks[(size_t) e.from];
+        if (e.insert >= 0) return t.id + "|" + (e.to < 0 ? d.master : d.tracks[(size_t) e.to]).inserts[(size_t) e.insert].id;
+        return e.send < 0 ? t.id : t.id + ">" + t.sends[(size_t) e.send].target;
+    }
     std::map<juce::String, std::shared_ptr<EdgeRuntime>> edges;
     std::map<juce::String, std::pair<int, std::shared_ptr<DelayLine>>> delays;     // kept, so a rebuild makes no gap
 };

@@ -30,7 +30,7 @@ struct DetectorFilter
 class Character : public Effect
 {
 public:
-    using Effect::Effect;
+    Character (const juce::PluginDescription& d, std::vector<ParamSpec> s, std::vector<Preset> p) : Effect (d, std::move (s), std::move (p), true) {}
     std::unique_ptr<juce::Component> createDisplay() override { return std::make_unique<HistoryDisplay> (*this); }
 
 protected:
@@ -76,7 +76,8 @@ protected:
                 outNow += (outTarget - outNow) * ease;
                 const float x = a[i] * inNow, y = b[i] * inNow;
                 // Following the peaks keeps the reduction from rippling at the pitch of the note.
-                const float now = side.level (x, y);
+                const auto k = (size_t) (i >> stages);
+                const float now = key[0] != nullptr ? side.level (key[0][k] * inTarget, key[1][k] * inTarget) : side.level (x, y);
                 follower = now > follower ? now : now + (follower - now) * droop;
                 const float gr = reduce (toDb (followsPeaks ? follower : now));
                 most = juce::jmax (most, gr);

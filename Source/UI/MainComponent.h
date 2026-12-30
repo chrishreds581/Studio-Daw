@@ -3,6 +3,7 @@
 #include "ExportPanel.h"
 #include "MasteringView.h"
 #include "ThemePanel.h"
+#include "TakesEditor.h"
 #include "Timeline.h"
 #include "TunerWindow.h"
 #include "../AudioEngine/DeviceController.h"
@@ -53,6 +54,7 @@ private:
     void seek (juce::int64 position);
     void toggleLoop();
     void openNotes (const juce::String& clipId);
+    void openTakes (const juce::String& trackId);
     void showImportDialog();
     void importFiles (const juce::Array<juce::File>&, const juce::String& trackId, juce::int64 position);
     void showKeyboard();
@@ -103,6 +105,7 @@ private:
 
     TimeRuler ruler { session, view };
     PianoRoll pianoRoll { session, engine.getMidiInput() };
+    TakesEditor takesEditor { session, view, waveforms };
     Console console { pluginUi };
     MasteringView mastering { pluginUi, engine, monitor, settings };
     juce::Viewport viewport;

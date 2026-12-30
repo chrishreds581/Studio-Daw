@@ -25,12 +25,58 @@ static var insertToVar (const InsertData& i)
     p->setProperty ("state", i.state);
     p->setProperty ("bypassed", i.bypassed);
     p->setProperty ("id", i.id);
+    if (i.sidechain.isNotEmpty())
+        p->setProperty ("sidechain", i.sidechain);
     return var (p);
 }
 
 static InsertData insertFromVar (const var& v)
 {
-    return { v["name"].toString(), v["plugin"].toString(), v["state"].toString(), (bool) v["bypassed"], v["id"].toString() };
+    return { v["name"].toString(), v["plugin"].toString(), v["state"].toString(), (bool) v["bypassed"], v["id"].toString(), v["sidechain"].toString() };
+}
+
+static var clipToVar (const ClipData& c)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("file", c.file);
+    o->setProperty ("start", c.start);
+    o->setProperty ("sourceOffset", c.sourceOffset);
+    o->setProperty ("length", c.length);
+    o->setProperty ("id", c.id);
+    if (c.fileLength != 0)      o->setProperty ("fileLength", c.fileLength);
+    if (! juce::exactlyEqual (c.gainDb, 0.0f)) o->setProperty ("gainDb", c.gainDb);
+    if (c.fadeIn != 0)          o->setProperty ("fadeIn", c.fadeIn);
+    if (c.fadeOut != 0)         o->setProperty ("fadeOut", c.fadeOut);
+    if (c.reversed)             o->setProperty ("reversed", true);
+    if (c.name.isNotEmpty())    o->setProperty ("name", c.name);
+    if (c.isMidi())
+    {
+        juce::Array<var> notes;
+        for (auto& n : c.notes)
+            notes.add (juce::Array<var> { n.start, n.length, n.key, n.velocity });
+        o->setProperty ("notes", notes);
+    }
+    return var (o);
+}
+
+static ClipData clipFromVar (const var& cv)
+{
+    ClipData c;
+    c.file         = cv["file"].toString();
+    c.start        = (juce::int64) cv["start"];
+    c.sourceOffset = (juce::int64) cv["sourceOffset"];
+    c.length       = (juce::int64) cv["length"];
+    c.id           = cv["id"].toString();
+    c.fileLength   = (juce::int64) cv["fileLength"];
+    c.gainDb       = (float) (double) cv["gainDb"];
+    c.fadeIn       = (juce::int64) cv["fadeIn"];
+    c.fadeOut      = (juce::int64) cv["fadeOut"];
+    c.reversed     = (bool) cv["reversed"];
+    c.name         = cv["name"].toString();
+    if (auto* notes = cv["notes"].getArray())
+        for (auto& n : *notes)
+            c.notes.push_back ({ (double) n[0], (double) n[1], juce::jlimit (0, 127, (int) n[2]), juce::jlimit (1, 127, (int) n[3]) });
+    return c;
 }
 
 static void writeMixer (const TrackData& t, juce::DynamicObject& o)
@@ -101,6 +147,11 @@ void SessionData::assignIds()
     {
         give (t.id);
         for (auto& c : t.clips)   give (c.id);
+        for (auto& k : t.takes)
+        {
+            give (k.id);
+            for (auto& c : k.clips) give (c.id);
+        }
         for (auto& i : t.inserts) give (i.id);
         if (t.isInstrument)       give (t.instrument.id);
     }
@@ -134,26 +185,7 @@ var SessionData::toVar() const
         juce::Array<var> clipList;
         for (auto& c : t.clips)
         {
-            auto* o = new juce::DynamicObject();
-            o->setProperty ("file", c.file);
-            o->setProperty ("start", c.start);
-            o->setProperty ("sourceOffset", c.sourceOffset);
-            o->setProperty ("length", c.length);
-            o->setProperty ("id", c.id);
-            if (c.fileLength != 0)      o->setProperty ("fileLength", c.fileLength);
-            if (! juce::exactlyEqual (c.gainDb, 0.0f)) o->setProperty ("gainDb", c.gainDb);
-            if (c.fadeIn != 0)          o->setProperty ("fadeIn", c.fadeIn);
-            if (c.fadeOut != 0)         o->setProperty ("fadeOut", c.fadeOut);
-            if (c.reversed)             o->setProperty ("reversed", true);
-            if (c.name.isNotEmpty())    o->setProperty ("name", c.name);
-            if (c.isMidi())
-            {
-                juce::Array<var> notes;
-                for (auto& n : c.notes)
-                    notes.add (juce::Array<var> { n.start, n.length, n.key, n.velocity });
-                o->setProperty ("notes", notes);
-            }
-            clipList.add (var (o));
+            clipList.add (clipToVar (c));
         }
 
         juce::Array<var> insertList;
@@ -178,6 +210,21 @@ var SessionData::toVar() const
         writeMixer (t, *o);
         o->setProperty ("inserts", insertList);
         o->setProperty ("clips", clipList);
+        if (! t.takes.empty())
+        {
+            juce::Array<var> takeList;
+            for (auto& k : t.takes)
+            {
+                juce::Array<var> takeClips;
+                for (auto& c : k.clips) takeClips.add (clipToVar (c));
+                auto* p = new juce::DynamicObject();
+                p->setProperty ("id", k.id);
+                p->setProperty ("name", k.name);
+                p->setProperty ("clips", takeClips);
+                takeList.add (var (p));
+            }
+            o->setProperty ("takes", takeList);
+        }
         trackList.add (var (o));
     }
 
@@ -266,22 +313,17 @@ juce::Result SessionData::fromVar (const var& v, SessionData& result)
         if (auto* list = tv["clips"].getArray())
             for (auto& cv : *list)
             {
-                ClipData c;
-                c.file         = cv["file"].toString();
-                c.start        = (juce::int64) cv["start"];
-                c.sourceOffset = (juce::int64) cv["sourceOffset"];
-                c.length       = (juce::int64) cv["length"];
-                c.id           = cv["id"].toString();
-                c.fileLength   = (juce::int64) cv["fileLength"];
-                c.gainDb       = (float) (double) cv["gainDb"];
-                c.fadeIn       = (juce::int64) cv["fadeIn"];
-                c.fadeOut      = (juce::int64) cv["fadeOut"];
-                c.reversed     = (bool) cv["reversed"];
-                c.name         = cv["name"].toString();
-                if (auto* notes = cv["notes"].getArray())
-                    for (auto& n : *notes)
-                        c.notes.push_back ({ (double) n[0], (double) n[1], juce::jlimit (0, 127, (int) n[2]), juce::jlimit (1, 127, (int) n[3]) });
-                t.clips.push_back (std::move (c));
+                t.clips.push_back (clipFromVar (cv));
+            }
+
+        if (auto* list = tv["takes"].getArray())
+            for (auto& kv : *list)
+            {
+                TakeData k { kv["id"].toString(), kv["name"].toString(), {} };
+                if (auto* clips = kv["clips"].getArray())
+                    for (auto& cv : *clips)
+                        k.clips.push_back (clipFromVar (cv));
+                t.takes.push_back (std::move (k));
             }
 
         if (auto* list = tv["inserts"].getArray())
@@ -339,6 +381,8 @@ juce::Result RecoveryJournal::save (const juce::File& file) const
 
     auto* o = new juce::DynamicObject();
     o->setProperty ("sampleRate", sampleRate);
+    o->setProperty ("loopStart", loop.start);
+    o->setProperty ("loopEnd", loop.end);
     o->setProperty ("takes", list);
     return writeJson (file, var (o));
 }
@@ -350,6 +394,7 @@ bool RecoveryJournal::load (const juce::File& file, RecoveryJournal& j)
         return false;
 
     j.sampleRate = (double) v["sampleRate"];
+    j.loop = { (juce::int64) v["loopStart"], (juce::int64) v["loopEnd"] };
     for (auto& t : *v["takes"].getArray())
         j.takes.push_back ({ t["trackId"].toString(), t["file"].toString(),
                              (juce::int64) t["start"], (int) t["latency"] });

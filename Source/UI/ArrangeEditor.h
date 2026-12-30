@@ -36,6 +36,7 @@ public:
     std::function<void()> onChange;
     std::function<void (juce::int64)> onSeek;
     std::function<void (const juce::String& clipId)> onOpenMidi;
+    std::function<void (const juce::String& trackId)> onOpenTakes;
     std::function<void (const juce::Result&)> onProblem;
     juce::int64 playhead = 0;
 

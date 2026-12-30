@@ -355,6 +355,18 @@ juce::PopupMenu PluginUi::slotMenu (const juce::String& id, int i)
     const bool free = ! session.isRecording(), off = t->inserts[(size_t) i].bypassed;
     m.addItem ("Open", [this, id, i] { openEditor (id, i); });
     m.addItem ("Bypass", true, off, [this, id, i, off] { session.setPluginBypassed (id, i, ! off); });
+    if (const auto slot = session.getSlot (id, i); slot != nullptr && slot->canSidechain())
+    {
+        const auto& now = t->inserts[(size_t) i].sidechain;
+        const auto pick = [this, id, i] (const juce::String& from) { return [this, id, i, from] { onProblem (session.setSidechain (id, i, from)); }; };
+        juce::PopupMenu from;
+        from.addItem ("This track", true, now.isEmpty(), pick ({}));
+        from.addSeparator();
+        for (auto& other : session.getData().tracks)
+            if (other.id == now || mix::canSidechain (session.getData(), other.id, id))
+                from.addItem (other.name, true, other.id == now, pick (other.id));
+        m.addSubMenu ("Sidechain: listen to", from, free, nullptr, now.isNotEmpty());
+    }
     m.addSeparator();
     m.addItem ("Move up", free && i > 0, false, [this, id, i] { session.movePlugin (id, i, i - 1); });
     m.addItem ("Move down", free && i + 1 < (int) t->inserts.size(), false, [this, id, i] { session.movePlugin (id, i, i + 1); });
@@ -462,7 +474,7 @@ void InsertRack::paint (juce::Graphics& g)
     {
         const auto& insert = t->inserts[(size_t) i];
         const bool missing = ui.session.getSlot (id, i) == nullptr;
-        drawRow ({ 0, i * rowHeight, getWidth(), rowHeight }, insert.name, missing ? colours::record : insert.bypassed ? colours::dimText : colours::text,
+        drawRow ({ 0, i * rowHeight, getWidth(), rowHeight }, insert.sidechain.isNotEmpty() ? "SC: " + insert.name : insert.name, missing ? colours::record : insert.bypassed ? colours::dimText : colours::text,
                  missing || insert.bypassed ? 0 : 1);
     }
     if (count < visible)

@@ -58,8 +58,10 @@ public:
     bool isClosed() const noexcept                        { return closed.load (std::memory_order_acquire); }
     juce::int64 getEnd() const noexcept                   { return endPosition; }
 
-    /** The captured notes in quarter notes from `origin`. Notes still held at the end stop there. */
-    std::vector<NoteData> toNotes (juce::int64 origin, double samplesPerQuarter) const;
+    /** A note in samples, counted on past the end of a loop rather than jumping back. */
+    struct Note { juce::int64 on = 0, off = 0; int key = 60, velocity = 100; };
+    /** Notes still held at the end stop there. */
+    std::vector<Note> getNotes() const;
 
 private:
     std::vector<MidiEvent> events { std::vector<MidiEvent> (65536) };

@@ -65,7 +65,15 @@ LiveMix::Plan LiveMix::build (const SessionData& d, double rate, const Runtimes&
 
     Plan plan;
     plan.master = prepare (d.master);
-    const auto graph = mix::build (d, latency, plan.master.getLatency());
+    const auto graph = mix::build (d, latency, plan.master.getLatency(), [&] (int track, int insert)
+    {
+        const auto& t = track < 0 ? d.master : d.tracks[(size_t) track];
+        const auto& e = track < 0 ? plan.master : byTrack[(size_t) track];
+        int total = e.instrument != nullptr ? e.instrument->getLatency() : 0;
+        for (int i = 0; i < insert; ++i)
+            if (const auto slot = sources.insert (t, i)) total += slot->getLatency();
+        return total;
+    });
 
     std::vector<int> place (d.tracks.size(), -1);
     int next = 0;
@@ -78,11 +86,19 @@ LiveMix::Plan LiveMix::build (const SessionData& d, double rate, const Runtimes&
     for (auto& g : graph.edges)
     {
         const auto& t = d.tracks[(size_t) g.from];
-        const auto name = key (t, g.send);
+        const auto name = key (d, g);
         Route r;
+        if (g.insert >= 0)
+        {
+            r.key = sources.insert (g.to < 0 ? d.master : d.tracks[(size_t) g.to], g.insert);
+            if (r.key == nullptr || ! r.key->hasSidechain())
+                continue;
+        }
         r.to = g.to < 0 ? -1 : place[(size_t) g.to];
         auto& edge = edges[name];
         r.edge = keptEdges[name] = edge != nullptr ? edge : (edge = std::make_shared<EdgeRuntime>());
+        if (g.insert >= 0)
+            edge->preFader.store (true);
         if (g.delay > 0)
         {
             auto& old = delays[name];
@@ -134,11 +150,11 @@ void LiveMix::applyLevels (const SessionData& d, const Runtimes& runtimes, const
     for (auto& g : mix::build (d, std::vector<int> (d.tracks.size(), 0), 0).edges)
     {
         const auto& t = d.tracks[(size_t) g.from];
-        if (const auto it = edges.find (key (t, g.send)); it != edges.end())
+        if (const auto it = edges.find (key (d, g)); it != edges.end())
         {
             const auto* send = g.send >= 0 ? &t.sends[(size_t) g.send] : nullptr;
-            it->second->open.store (g.open && (send == nullptr || send->on) && (onlyIntoMaster < 0 || g.to >= 0 || g.from == onlyIntoMaster));
-            it->second->preFader.store (send != nullptr && send->preFader);
+            it->second->open.store (g.open && (send == nullptr || send->on) && (onlyIntoMaster < 0 || g.to >= 0 || g.insert >= 0 || g.from == onlyIntoMaster));
+            it->second->preFader.store (g.insert >= 0 || (send != nullptr && send->preFader));
             it->second->gain.store (send != nullptr ? toGain (send->levelDb) : 1.0f);
         }
     }

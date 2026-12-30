@@ -27,6 +27,7 @@ public:
             testLiveInput();
             testSaveReopenAndExport();
             testEditing();
+            testSidechain();
         }
         testMissingPlugin();
         if (juce::SystemStats::getEnvironmentVariable ("SF_TEST_INSTALLED_PLUGINS", {}).isNotEmpty())
@@ -131,6 +132,70 @@ private:
                 for (int i = 0; i < 10; ++i) rig.block (256);        // let the plugins empty
             }
             expectEquals (rig.engine.getPlaybackDropoutFrames(), (int64) 0);
+        }
+    }
+
+    void testSidechain()
+    {
+        beginTest ("A sidechain reaches the right plugin, lined up to the sample, whatever the faders do");
+        PluginHost host (settings());
+        for (int n : { 100, 1024 })
+        {
+            Rig rig (48000.0, 2, 0, 0, &host);
+            const auto b = rig.addTrackWithSignal (60000, 1), a = rig.addTrackWithSignal (60000, 0);      // the source comes later in the list
+            for (auto& id : { a, b }) rig.session.editTrack (id, [] (TrackData& t) { t.stereo = true; });
+            for (int i = 0; i < 3; ++i) expect (rig.session.addPlugin (b, delay).wasOk());
+            expect (rig.session.getSlot (b, 1)->canSidechain() && ! rig.session.getSlot (b, 1)->hasSidechain());
+            rig.session.getSlot (b, 1)->setParameter (0, 1.0f);
+            expect (rig.session.setSidechain (b, 1, a).wasOk());                                          // 500 samples in
+            expect (rig.session.getSlot (b, 1)->hasSidechain() && ! rig.session.getSlot (b, 0)->hasSidechain());
+
+            const auto check = [&] (double ofA, const juce::String& what)
+            {
+                for (int i = 0; i < 40; ++i) rig.block (256);
+                playFor (rig, 0, 30000, n);
+                const auto origin = rig.clock - rig.engine.getPosition();
+                int wrong = 0;
+                for (int64 i = 2000; i < 28000; ++i)
+                    wrong += std::abs (rig.captured[0][(size_t) (origin + i)] - ((float) ofA * signalAt (i, 0) + signalAt (i, 1))) > 3.0e-6f;
+                expectEquals (wrong, 0, what);
+                rig.stopAndSettle();
+            };
+            check (2.0, "with both heard");
+            rig.session.editTrack (a, [] (TrackData& t) { t.mute = true; });
+            check (1.0, "source muted");
+            rig.session.editTrack (a, [] (TrackData& t) { t.mute = false; });
+            rig.session.editTrack (b, [] (TrackData& t) { t.solo = true; });
+            check (1.0, "listener soloed");
+            rig.session.editTrack (b, [] (TrackData& t) { t.solo = false; });
+
+            const auto dest = rig.session.getAudioFolder().getChildFile ("mix.wav");
+            expect (rig.session.makeExportJob (dest, 32) (nullptr).wasOk());
+            const auto mix = rig.readFile ("mix.wav");
+            int wrong = 0;
+            for (int i = 0; i < 60000; ++i) wrong += std::abs (mix.getSample (0, i) - (2.0f * signalAt (i, 0) + signalAt (i, 1))) > 3.0e-6f;
+            expectEquals (wrong, 0, "export");
+
+            // Circles are refused, in either direction
+            expect (rig.session.addPlugin (a, delay).wasOk());
+            expect (rig.session.setSidechain (a, 0, b).failed());
+            expect (rig.session.setSidechain (b, 0, b).failed());
+
+            const auto file = rig.session.getFile();
+            expect (rig.session.save().wasOk() && rig.session.open (file).wasOk());
+            expectEquals (rig.session.getTrack (b)->inserts[1].sidechain, a);
+            expect (rig.session.getSlot (b, 1)->hasSidechain());
+
+            expect (rig.session.setSidechain (b, 1, {}).wasOk());
+            expect (! rig.session.getSlot (b, 1)->hasSidechain());
+            rig.session.undo();
+            expect (rig.session.getSlot (b, 1)->hasSidechain());
+            rig.session.removeTrack (a);                             // what it listened to has gone
+            expect (rig.session.getTrack (b)->inserts[1].sidechain.isEmpty() && ! rig.session.getSlot (b, 1)->hasSidechain());
+            rig.session.undo();
+            expect (rig.session.getSlot (b, 1)->hasSidechain());
+            // And the master can listen too
+            expect (rig.session.addPlugin ("master", delay).wasOk() && rig.session.setSidechain ("master", 0, b).wasOk());
         }
     }
 

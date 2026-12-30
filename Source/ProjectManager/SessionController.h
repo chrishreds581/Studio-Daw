@@ -6,6 +6,7 @@
 #include "../PluginHost/PluginHost.h"
 #include "../AudioEditing/AudioImport.h"
 #include "../AudioEditing/ClipEditing.h"
+#include "../AudioEditing/Comping.h"
 #include "../AudioEditing/TimeGrid.h"
 #include <juce_events/juce_events.h>
 #include <map>
@@ -120,6 +121,8 @@ public:
     void removePlugin (const juce::String& trackId, int index);
     void movePlugin (const juce::String& trackId, int from, int to);
     void setPluginBypassed (const juce::String& trackId, int index, bool);
+    /** Makes a plugin listen to another track, before its fader, instead of its own input. Empty goes back. */
+    juce::Result setSidechain (const juce::String& trackId, int index, const juce::String& fromTrack);
     /** Null if the plugin is missing or failed to load. */
     std::shared_ptr<PluginSlot> getSlot (const juce::String& trackId, int index) const;
     /** Plugins that couldn't be loaded when the session was opened. */
@@ -191,6 +194,7 @@ private:
     static juce::File nameBackup (const juce::File& sessionFile, juce::Time);
     std::shared_ptr<PluginSlot> instantiate (const InsertData&, double rate, juce::String& error);
     void loadPlugins();
+    void matchSidechains();
     void capturePluginStates();
     void retire (std::shared_ptr<PluginSlot>);
     void retireAllPlugins();
@@ -214,6 +218,7 @@ private:
     std::vector<ActiveTake> takes;
     std::shared_ptr<MidiTake> midiTake;
     juce::int64 midiTakeStart = 0;
+    Loop takeLoop;                     // what the recording in progress is going round
     std::vector<Step> undoSteps, redoSteps;
     std::map<juce::String, std::shared_ptr<juce::AudioFormatReader>> readers;     // used for playback by the disk thread only
     juce::String previewTrack;

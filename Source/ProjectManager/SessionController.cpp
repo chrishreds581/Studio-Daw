@@ -232,8 +232,8 @@ void SessionController::recoverTakes()
         if (track == nullptr || reader == nullptr || reader->lengthInSamples <= jt.latency)
             continue;
 
-        const bool alreadyPlaced = std::any_of (track->clips.begin(), track->clips.end(),
-                                                [&] (auto& c) { return c.file == jt.file; });
+        const auto uses = [&] (auto& clips) { return std::any_of (clips.begin(), clips.end(), [&] (auto& c) { return c.file == jt.file; }); };
+        const bool alreadyPlaced = uses (track->clips) || std::any_of (track->takes.begin(), track->takes.end(), [&] (auto& k) { return uses (k.clips); });
         if (alreadyPlaced)
             continue;
 
@@ -243,7 +243,7 @@ void SessionController::recoverTakes()
         c.sourceOffset = jt.latency;
         c.length = reader->lengthInSamples - jt.latency;
         c.fileLength = reader->lengthInSamples;
-        track->clips.push_back (std::move (c));
+        edit::addRecording (*track, c, journal.loop, (juce::int64) (journal.sampleRate * 0.005));
         if (data.sampleRate <= 0.0)
             data.sampleRate = journal.sampleRate;
         ++recoveredTakes;
@@ -727,6 +727,8 @@ ClipSources SessionController::openClips (const TrackData& t, bool forPlayback)
 
 void SessionController::rebuildEngine()
 {
+    matchSidechains();
+
     // Stream buffers are sized in seconds, so rebuild them if the device rate changed.
     const auto rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
     if (! juce::approximatelyEqual (rate, runtimeRate) && ! isRecording())
@@ -779,7 +781,7 @@ std::shared_ptr<PluginSlot> SessionController::instantiate (const InsertData& i,
         return {};
     }
 
-    auto slot = host->load (description, rate, error);
+    auto slot = host->load (description, rate, error, i.sidechain.isNotEmpty());
     if (slot != nullptr)
     {
         juce::MemoryOutputStream state;
@@ -934,6 +936,51 @@ void SessionController::movePlugin (const juce::String& id, int from, int to)
     insertsChanged();
 }
 
+/** A plugin's inputs are fixed once it is running, so one whose sidechain was connected or disconnected is replaced
+    by a copy with the same settings. */
+void SessionController::matchSidechains()
+{
+    if (isRecording())
+        return;
+    for (auto* t : channels())
+        for (size_t i = 0; i < t->inserts.size(); ++i)
+        {
+            const auto slot = getSlot (t->id, (int) i);
+            if (slot == nullptr || slot->hasSidechain() == t->inserts[i].sidechain.isNotEmpty())
+                continue;
+            captureState (t->inserts[i], slot);
+            juce::String error;
+            auto next = instantiate (t->inserts[i], slot->getPreparedRate(), error);
+            if (next == nullptr)
+            {
+                t->inserts[i].sidechain.clear();                 // leave it as it was
+                continue;
+            }
+            next->getPlugin().setPlayHead (&engine.getPlayHead());
+            retire (std::exchange (plugins[t->id][i], std::move (next)));
+        }
+}
+
+juce::Result SessionController::setSidechain (const juce::String& id, int index, const juce::String& from)
+{
+    auto* t = findTrack (id);
+    const auto slot = getSlot (id, index);
+    if (t == nullptr || slot == nullptr || isRecording())
+        return juce::Result::fail ("Stop recording first.");
+    if (from.isNotEmpty() && ! slot->canSidechain())
+        return juce::Result::fail (t->inserts[(size_t) index].name + " has no sidechain input.");
+    if (from.isNotEmpty() && ! mix::canSidechain (data, from, id))
+        return juce::Result::fail ("That would send the track back into itself.");
+    if (t->inserts[(size_t) index].sidechain == from)
+        return juce::Result::ok();
+
+    pushUndo ("Sidechain", {});
+    t->inserts[(size_t) index].sidechain = from;
+    insertsChanged();
+    return t->inserts[(size_t) index].sidechain == from ? juce::Result::ok()
+                                                        : juce::Result::fail (t->inserts[(size_t) index].name + " wouldn't switch its sidechain on.");
+}
+
 void SessionController::setPluginBypassed (const juce::String& id, int index, bool b)
 {
     auto* t = findTrack (id);
@@ -992,6 +1039,8 @@ juce::Result SessionController::record (juce::int64 position)
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S");
     RecoveryJournal journal;
     journal.sampleRate = data.sampleRate;
+    if (data.loopOn && position < data.loop.end)
+        journal.loop = data.loop;
     std::vector<ActiveTake> newTakes;
 
     const auto abandon = [&] (const juce::String& message)
@@ -1037,6 +1086,7 @@ juce::Result SessionController::record (juce::int64 position)
     if (recordsMidi)
         midiTake = std::make_shared<MidiTake>();
     midiTakeStart = position;
+    takeLoop = data.loopOn && position < data.loop.end ? data.loop : Loop();
     rebuildEngine();
 
     const int countIn = (int) std::llround (data.countInBars * data.tempo.samplesPerBar (data.sampleRate));
@@ -1126,14 +1176,7 @@ bool SessionController::poll()
             c.sourceOffset = t.latency;
             c.length = length;
             c.fileLength = t.take->getFramesWritten();
-            // A take over older audio gets a 5 ms crossfade at each end instead of a click.
-            const auto edge = juce::jmin (length / 2, (juce::int64) (data.sampleRate * 0.005));
-            for (auto& old : track->clips)
-            {
-                if (old.start < c.start && old.getEnd() > c.start)        c.fadeIn = edge;
-                if (old.start < c.getEnd() && old.getEnd() > c.getEnd())  c.fadeOut = edge;
-            }
-            track->clips.push_back (std::move (c));
+            edit::addRecording (*track, c, takeLoop, (juce::int64) (data.sampleRate * 0.005));
         }
         else
             t.take->getFile().deleteFile();         // stopped before any audio arrived
@@ -1146,17 +1189,30 @@ bool SessionController::poll()
 
     if (midiTake != nullptr)
     {
-        const auto notes = midiTake->toNotes (midiTakeStart, data.tempo.samplesPerQuarter (data.sampleRate));
-        if (! notes.empty())
+        // Each time round a loop adds to the same part, which is how drums are built up.
+        const double quarter = data.tempo.samplesPerQuarter (data.sampleRate), bar = data.tempo.samplesPerBar (data.sampleRate);
+        const bool looped = takeLoop.isActive() && midiTake->getEnd() > takeLoop.end;
+        std::vector<std::pair<Loop, MidiTake::Note>> played;             // where on the timeline
+        auto from = midiTakeStart;
+        for (auto& n : midiTake->getNotes())
         {
-            const double bar = data.tempo.samplesPerBar (data.sampleRate);
+            const auto on = takeLoop.map (n.on);
+            played.push_back ({ { on, on + juce::jmin (n.off - n.on, takeLoop.untilWrap (n.on)) }, n });
+            from = juce::jmin (from, on);
+        }
+        if (! played.empty())
+        {
+            std::vector<NoteData> notes;
+            for (auto& [where, n] : played)
+                notes.push_back ({ (double) (where.start - from) / quarter, juce::jmax (0.02, (double) (where.end - where.start) / quarter), n.key, n.velocity });
+            std::stable_sort (notes.begin(), notes.end(), [] (auto& x, auto& y) { return x.start < y.start; });
             for (auto& t : data.tracks)
                 if (t.isInstrument && t.arm)
                 {
                     ClipData c;
-                    c.start = midiTakeStart;
+                    c.start = from;
                     // End on a bar line, which is what you want to repeat or edit.
-                    c.length = (juce::int64) std::llround (std::ceil ((double) midiTake->getEnd() / bar) * bar) - midiTakeStart;
+                    c.length = looped ? takeLoop.end - from : (juce::int64) std::llround (std::ceil ((double) midiTake->getEnd() / bar) * bar) - from;
                     c.name = t.name;
                     c.notes = notes;
                     t.clips.push_back (std::move (c));

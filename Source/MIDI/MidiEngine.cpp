@@ -42,18 +42,17 @@ void MidiInputQueue::push (const juce::MidiMessage& m)
     });
 }
 
-std::vector<NoteData> MidiTake::toNotes (juce::int64 origin, double quarter) const
+std::vector<MidiTake::Note> MidiTake::getNotes() const
 {
-    std::vector<NoteData> notes;
+    std::vector<Note> notes;
     std::array<int, 128> held;
     held.fill (-1);
-    const auto beat = [&] (juce::int64 p) { return juce::jmax (0.0, (double) (p - origin) / quarter); };
     const auto release = [&] (int key, juce::int64 at)
     {
         if (held[(size_t) key] >= 0)
         {
             auto& n = notes[(size_t) std::exchange (held[(size_t) key], -1)];
-            n.length = juce::jmax (0.02, beat (at) - n.start);
+            n.off = juce::jmax (n.on + 240, at);
         }
     };
 
@@ -65,7 +64,7 @@ std::vector<NoteData> MidiTake::toNotes (juce::int64 origin, double quarter) con
         {
             release (key, e.position);
             held[(size_t) key] = (int) notes.size();
-            notes.push_back ({ beat (e.position), 0.25, key, e.data[2] });
+            notes.push_back ({ e.position, e.position, key, e.data[2] });
         }
         else if (type == 0x80 || type == 0x90)
         {

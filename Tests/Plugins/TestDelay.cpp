@@ -1,11 +1,13 @@
 // A VST3 effect for the hosting tests. It delays audio by exactly 500 samples, says so, and has a gain setting.
+// It adds whatever arrives at its sidechain to its input.
 #include <juce_audio_processors/juce_audio_processors.h>
 
 struct TestDelay final : juce::AudioProcessor
 {
     static constexpr int delay = 500;
 
-    TestDelay() : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo()))
+    TestDelay() : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withInput ("Key", juce::AudioChannelSet::stereo(), false)
+                                                  .withOutput ("Out", juce::AudioChannelSet::stereo()))
     {
         addParameter (gain = new juce::AudioParameterFloat ({ "gain", 1 }, "Gain", 0.0f, 1.0f, 1.0f));
     }
@@ -16,11 +18,12 @@ struct TestDelay final : juce::AudioProcessor
     void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
         const float g = *gain;
+        const bool keyed = getChannelCountOfBus (true, 1) == 2 && b.getNumChannels() >= 4;
         for (int i = 0; i < b.getNumSamples(); ++i)
         {
             for (int ch = 0; ch < juce::jmin (2, b.getNumChannels()); ++ch)
             {
-                const float in = b.getSample (ch, i);
+                const float in = b.getSample (ch, i) + (keyed ? b.getSample (ch + 2, i) : 0.0f);
                 b.setSample (ch, i, line[ch][(size_t) at] * g);
                 line[ch][(size_t) at] = in;
             }

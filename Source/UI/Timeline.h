@@ -82,7 +82,7 @@ private:
 
     const TimelineView& view;
     WaveformCache& waveforms;
-    juce::TextButton plugins { "FX" }, automation { "A" }, laneChooser;
+    juce::TextButton plugins { "FX" }, automation { "A" }, laneChooser, takes;
     std::vector<AutomationPoint> draft;       // while a point is held
     int held = -1;
     double lastPlayhead = 0.0;

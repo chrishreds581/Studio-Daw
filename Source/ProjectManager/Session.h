@@ -28,6 +28,13 @@ struct ClipData
     juce::int64 getEnd() const noexcept { return start + length; }
 };
 
+/** One of several recordings of the same part; see Comping.h. */
+struct TakeData
+{
+    juce::String id, name;
+    std::vector<ClipData> clips;       // more than one if recorded in separate places
+};
+
 /** A plugin on a track. Kept as saved if the plugin is missing, so nothing is lost by opening on another computer. */
 struct InsertData
 {
@@ -36,6 +43,7 @@ struct InsertData
     juce::String state;                // the plugin's own settings, base64
     bool bypassed = false;
     juce::String id {};
+    juce::String sidechain {};         // id of the track this plugin listens to; empty is its own
 };
 
 /** A copy of a track's sound going to a bus as well as to its main output. */
@@ -69,6 +77,7 @@ struct TrackData
     int inputChannel = 0;
     juce::uint32 colour = 0;           // ARGB; 0 means the theme chooses
     std::vector<ClipData> clips;
+    std::vector<TakeData> takes;       // not heard themselves
     std::vector<InsertData> inserts;
     bool isInstrument = false;
     InsertData instrument;             // for instrument tracks
@@ -131,6 +140,7 @@ struct RecoveryJournal
     struct Take { juce::String trackId, file; juce::int64 start = 0; int latency = 0; };
 
     double sampleRate = 0.0;
+    Loop loop;                         // if the recording is going round one
     std::vector<Take> takes;
 
     juce::Result save (const juce::File&) const;

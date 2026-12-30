@@ -188,7 +188,7 @@ bool AudioEngine::play (juce::int64 pos, bool record, int countIn)
         ++lastGeneration;
 
     // Starting after the end of the loop plays on past it.
-    const auto useLoop = record || pos >= loop.end ? Loop() : loop;
+    const auto useLoop = pos >= loop.end ? Loop() : loop;
     disk->relocate (lastGeneration, pos - leadIn - countIn, leadIn, useLoop);
     return send ({ record ? Command::Type::record : Command::Type::play, pos, lastGeneration, leadIn, countIn, useLoop });
 }
@@ -625,8 +625,8 @@ void AudioEngine::applyFader (PlanEntry& e, float* left, float* right, int n, fl
 void AudioEngine::send (PlanEntry& from, const Route& r, const float* left, const float* right, int n, bool muted, bool playing) noexcept
 {
     auto& e = *r.edge;
-    auto* destL = r.to < 0 ? mixL : plan->entries[(size_t) r.to].track->busL.data();
-    auto* destR = r.to < 0 ? mixR : plan->entries[(size_t) r.to].track->busR.data();
+    auto* destL = r.key != nullptr ? r.key->getSidechain (0) : r.to < 0 ? mixL : plan->entries[(size_t) r.to].track->busL.data();
+    auto* destR = r.key != nullptr ? r.key->getSidechain (1) : r.to < 0 ? mixR : plan->entries[(size_t) r.to].track->busR.data();
 
     const bool audible = e.open.load (std::memory_order_relaxed) && ! muted;
     const bool automated = ! r.level.empty() && ! e.touch.load (std::memory_order_relaxed);
@@ -868,7 +868,7 @@ void AudioEngine::renderEntries() noexcept
             for (auto& r : e.routes)
             {
                 const bool pre = t.hasPre && r.edge->preFader.load (std::memory_order_relaxed);
-                send (e, r, pre ? t.preL.data() : t.outL.data(), pre ? t.preR.data() : t.outR.data(), slice.n, pre && t.silent, slice.playing);
+                send (e, r, pre ? t.preL.data() : t.outL.data(), pre ? t.preR.data() : t.outR.data(), slice.n, pre && t.silent && r.key == nullptr, slice.playing);
             }
         }
         first = last;

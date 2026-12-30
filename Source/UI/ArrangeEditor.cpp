@@ -254,6 +254,11 @@ void ArrangeEditor::showMenu (juce::Component& target)
         });
         m.addSeparator();
     }
+    if (const auto& all = session.getData().tracks; juce::isPositiveAndBelow (lastTrack, (int) all.size()) && ! all[(size_t) lastTrack].takes.empty())
+    {
+        m.addItem ("Choose takes...", [this, id = all[(size_t) lastTrack].id] { onOpenTakes (id); });
+        m.addSeparator();
+    }
     m.addItem ("Split at playhead  (S)", free, false, key (juce::KeyPress ('s')));
     m.addItem ("Duplicate  (D)", any, false, key (juce::KeyPress ('d')));
     m.addSeparator();
