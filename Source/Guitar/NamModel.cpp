@@ -17,6 +17,36 @@ double bessel (double x)
     for (int k = 1; k < 40; ++k) { term *= (x / (2.0 * k)) * (x / (2.0 * k)); sum += term; }
     return sum;
 }
+
+/** The engine trusts the sizes a file gives. This catches the ones that can't be right before it does. */
+bool makesSense (const nlohmann::json& j, const std::string& key = {})
+{
+    if (j.is_object())
+    {
+        if (const auto layers = j.find ("layers"); layers != j.end() && layers->is_array())
+            for (size_t i = 1; i < layers->size(); ++i)
+                if (layers->at (i).value ("input_size", 1) != layers->at (i - 1).value ("channels", 1)) return false;
+        for (const auto& [name, value] : j.items())
+            if (name != "weights" && ! makesSense (value, name)) return false;
+
+        if (j.value ("architecture", std::string()) == "WaveNet" && (! j.contains ("weights") || j.at ("weights").size() < 2)) return false;
+        if (j.value ("architecture", std::string()) == "LSTM" && j.contains ("weights"))
+        {
+            const auto& c = j.at ("config");
+            const size_t h = c.at ("hidden_size").get<size_t>(), layers = c.at ("num_layers").get<size_t>(), in = c.at ("input_size").get<size_t>();
+            size_t needed = h + 1;
+            for (size_t i = 0; i < layers; ++i) needed += 4 * h * ((i == 0 ? in : h) + h) + 6 * h;
+            return in == 1 && j.at ("weights").size() == needed;
+        }
+        return true;
+    }
+    if (j.is_array())
+        return std::all_of (j.begin(), j.end(), [&] (const auto& each) { return makesSense (each, key); });
+    for (const char* size : { "input_size", "hidden_size", "num_layers", "channels", "bottleneck", "condition_size", "head_size", "kernel_size", "dilations", "groups" })
+        if (key == size && j.is_number())
+            return j.get<double>() >= 1.0 && j.get<double>() <= 1.0e6;
+    return true;
+}
 } // namespace
 
 void RateChanger::set (double from, double to)
@@ -92,6 +122,8 @@ std::unique_ptr<NamModel> NamModel::create (const std::string& text, std::string
             error = "isn't a Neural Amp Modeler file.";
             return {};
         }
+        if (! makesSense (json))
+            throw std::runtime_error ("sizes");
         std::unique_ptr<NamModel> m (new NamModel());
         nam::DspLoadOptions options;
         options.prewarm = false;
