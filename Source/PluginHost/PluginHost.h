@@ -34,7 +34,8 @@ public:
     // The list ---------------------------------------------------------------
     /** Usable effects, by manufacturer then name. */
     std::vector<juce::PluginDescription> getEffects() const;
-    int getNumInstruments() const;
+    /** Built-in instruments first, then installed ones. */
+    std::vector<juce::PluginDescription> getInstruments() const;
     juce::StringArray getFailed() const           { return known.getBlacklistedFiles(); }
     void retryFailed();
 

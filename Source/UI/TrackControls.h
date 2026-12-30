@@ -34,6 +34,7 @@ protected:
     juce::Label name;
     juce::TextButton arm { "R" }, monitor { "I" }, mute { "M" }, solo { "S" };
     juce::ComboBox input;
+    juce::TextButton instrument;       // takes the input's place on instrument tracks
     juce::Slider gain, pan;
     LevelMeter meter { true };
 

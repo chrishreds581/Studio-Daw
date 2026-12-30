@@ -15,31 +15,70 @@ juce::AudioThumbnail& WaveformCache::get (const juce::File& f)
 }
 
 //==============================================================================
-static double gridStep (double pixelsPerSecond)
+juce::int64 TimeRuler::at (const juce::MouseEvent& e) const
 {
-    for (double s : { 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0 })
-        if (s * pixelsPerSecond >= 70.0)
-            return s;
-    return 1800.0;
+    const auto grid = session.getGrid();
+    const auto position = (juce::int64) (juce::jmax (0.0, view.toSeconds (e.position.x)) * grid.rate);
+    return e.mods.isAltDown() ? position : grid.snap (position);
+}
+
+void TimeRuler::mouseDown (const juce::MouseEvent& e)
+{
+    settingLoop = e.y < loopHeight && ! session.isRecording();
+    loopFrom = at (e);
+    dragged = {};
+    if (! settingLoop)
+        onSeek (loopFrom);
+}
+
+void TimeRuler::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! settingLoop)
+        return onSeek (at (e));
+    const auto to = at (e);
+    dragged = { juce::jmin (loopFrom, to), juce::jmax (loopFrom, to) };
+    repaint();
+}
+
+void TimeRuler::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (settingLoop, false))
+    {
+        // A drag sets the loop and turns it on; a plain click on it switches it on or off.
+        if (dragged.isActive())                        session.setLoop (true, dragged);
+        else if (session.getData().loop.isActive())    session.setLoop (! session.getData().loopOn, session.getData().loop);
+    }
+    repaint();
 }
 
 void TimeRuler::paint (juce::Graphics& g)
 {
     g.fillAll (colours::panel);
-    g.setFont (juce::FontOptions (12.0f));
-    const double step = gridStep (view.pixelsPerSecond);
+    const auto& d = session.getData();
+    const auto grid = session.getGrid();
+    const auto loop = settingLoop && dragged.isActive() ? dragged : d.loop;
 
-    for (auto i = (juce::int64) (view.start / step); view.toX ((double) i * step) < (float) getWidth(); ++i)
+    g.setColour (colours::outline);
+    g.fillRect (0, 0, getWidth(), loopHeight);
+    if (loop.isActive())
     {
-        const double t = (double) i * step;
-        const float x = view.toX (t);
-        g.setColour (colours::dimText);
-        g.fillRect (x, (float) getHeight() - 8.0f, 1.0f, 8.0f);
-        const int minutes = (int) (t / 60.0);
-        const auto secs = juce::String (t - minutes * 60.0, step < 1.0 ? 2 : 0);
-        g.drawText (juce::String (minutes) + ":" + secs.paddedLeft ('0', step < 1.0 ? 5 : 2),
-                    juce::Rectangle<float> (x + 4, 0, 70, (float) getHeight() - 4), juce::Justification::centredLeft);
+        const float x = view.toX ((double) loop.start / grid.rate), end = view.toX ((double) loop.end / grid.rate);
+        g.setColour (d.loopOn || settingLoop ? colours::accent : colours::control);
+        g.fillRoundedRectangle (x, 1.0f, juce::jmax (2.0f, end - x), (float) loopHeight - 2.0f, 2.0f);
     }
+
+    g.setFont (juce::FontOptions (11.5f));
+    forEachGridLine (view, grid, (float) getWidth(), [&] (float x, juce::int64 bar, int beat, bool label)
+    {
+        g.setColour (beat == 0 ? colours::dimText : colours::control);
+        g.fillRect (x, (float) getHeight() - (beat == 0 ? 9.0f : 5.0f), 1.0f, 9.0f);
+        if (label)
+        {
+            g.setColour (beat == 0 ? colours::text : colours::dimText);
+            g.drawText (beat == 0 ? juce::String (bar + 1) : juce::String (bar + 1) + "." + juce::String (beat + 1),
+                        juce::Rectangle<float> (x + 4.0f, (float) loopHeight, 60.0f, (float) getHeight() - loopHeight - 2.0f), juce::Justification::centredLeft);
+        }
+    });
 
     const float x = view.toX (playhead);
     juce::Path marker;
@@ -49,8 +88,8 @@ void TimeRuler::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-TrackRow::TrackRow (PluginUi& p, juce::String trackId, int index, const TimelineView& v, WaveformCache& w)
-    : TrackControls (p, std::move (trackId), index, juce::Slider::LinearHorizontal), view (v), waveforms (w)
+TrackRow::TrackRow (PluginUi& p, ArrangeEditor& e, juce::String trackId, int index, const TimelineView& v, WaveformCache& w)
+    : TrackControls (p, std::move (trackId), index, juce::Slider::LinearHorizontal), editor (e), view (v), waveforms (w)
 {
     name.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     plugins.setWantsKeyboardFocus (false);
@@ -78,10 +117,89 @@ void TrackRow::tick (double playhead)
     lastPlayhead = playhead;
 }
 
-juce::Rectangle<float> TrackRow::clipBounds (juce::int64 start, juce::int64 length, double rate) const
+void TrackRow::paintClip (juce::Graphics& g, const TrackData& t, const ClipData& c)
 {
-    const float x = view.toX ((double) start / rate);
-    return { (float) headerWidth + x, 2.0f, juce::jmax (2.0f, (float) ((double) length / rate * view.pixelsPerSecond)), (float) getHeight() - 5.0f };
+    const auto lane = laneBounds().toFloat();
+    const auto r = editor.bounds (c, (float) getHeight()).translated ((float) headerWidth, 0.0f);
+    if (! r.intersects (lane))
+        return;
+
+    const bool missing = ! c.isMidi() && session.getMissingFiles().contains (c.file), selected = editor.getSelection().count (c.id) != 0;
+    const auto base = missing ? juce::Colour (0xff6a3a3d) : t.mute ? colour.withMultipliedSaturation (0.15f).darker (0.5f) : colour;
+    g.setColour (base.withMultipliedBrightness (0.5f));
+    g.fillRoundedRectangle (r, 3.0f);
+    {
+        juce::Graphics::ScopedSaveState title (g);
+        g.reduceClipRegion (r.withHeight (15.0f).getSmallestIntegerContainer());
+        g.setColour (selected ? base.brighter (0.4f) : base);
+        g.fillRoundedRectangle (r, 3.0f);
+    }
+
+    const auto body = r.withTrimmedTop (16.0f).withTrimmedBottom (1.0f), visible = body.getIntersection (lane);
+    const double rate = editor.rate(), pixels = view.pixelsPerSecond;
+
+    if (missing)
+    {
+        g.setColour (colours::text);
+        g.drawText ("Missing: " + c.file, visible, juce::Justification::centred);
+    }
+    else if (c.isMidi())
+    {
+        int low = 127, high = 0;
+        for (auto& n : c.notes) { low = juce::jmin (low, n.key); high = juce::jmax (high, n.key); }
+        const float rows = (float) juce::jmax (12, high - low + 1), h = juce::jmax (1.5f, (body.getHeight() - 4.0f) / rows);
+        const float middle = (float) (low + high) * 0.5f;
+        const double quarter = session.getGrid().tempo.samplesPerQuarter (rate);
+        juce::Graphics::ScopedSaveState notes (g);
+        g.reduceClipRegion (body.getSmallestIntegerContainer());
+        g.setColour (base.brighter (0.9f));
+        for (auto& n : c.notes)
+            g.fillRect (r.getX() + (float) ((n.start * quarter - (double) c.sourceOffset) / rate * pixels), body.getCentreY() - ((float) n.key - middle) * h - h * 0.5f,
+                        juce::jmax (2.0f, (float) (n.length * quarter / rate * pixels) - 1.0f), juce::jmax (1.0f, h - 0.5f));
+    }
+    else if (! visible.isEmpty())
+    {
+        auto& thumb = waveforms.get (session.getAudioFolder().getChildFile (c.file));
+        juce::Graphics::ScopedSaveState wave (g);
+        g.reduceClipRegion (visible.getSmallestIntegerContainer());
+        double from = (double) c.sourceOffset / rate + (visible.getX() - r.getX()) / pixels;
+        if (c.reversed)
+        {
+            // Draw the same audio mirrored about the middle of what can be seen.
+            from = (double) (c.sourceOffset + c.length) / rate - (visible.getRight() - r.getX()) / pixels;
+            g.addTransform (juce::AffineTransform::scale (-1.0f, 1.0f, visible.getCentreX(), 0.0f));
+        }
+        g.setColour (base.brighter (0.75f));
+        thumb.drawChannels (g, visible.toNearestInt(), from, from + visible.getWidth() / pixels, juce::Decibels::decibelsToGain (c.gainDb));
+    }
+
+    if (! c.isMidi())
+    {
+        const float in = (float) ((double) c.fadeIn / rate * pixels), out = (float) ((double) c.fadeOut / rate * pixels);
+        juce::Path shade;
+        if (c.fadeIn > 0)  shade.addTriangle (r.getX(), body.getY(), r.getX() + in, body.getY(), r.getX(), body.getBottom());
+        if (c.fadeOut > 0) shade.addTriangle (r.getRight(), body.getY(), r.getRight() - out, body.getY(), r.getRight(), body.getBottom());
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillPath (shade);
+        g.setColour (colours::text.withAlpha (0.8f));
+        if (c.fadeIn > 0)  g.drawLine (r.getX(), body.getBottom(), r.getX() + in, body.getY(), 1.0f);
+        if (c.fadeOut > 0) g.drawLine (r.getRight() - out, body.getY(), r.getRight(), body.getBottom(), 1.0f);
+        if (selected && r.getWidth() > 30.0f)
+        {
+            g.setColour (colours::text);
+            for (float x : { r.getX() + in, r.getRight() - out })
+                g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ juce::jlimit (r.getX() + 4.0f, r.getRight() - 4.0f, x), body.getY() }));
+        }
+    }
+
+    juce::String label = c.name.isNotEmpty() ? c.name : juce::File::createFileWithoutCheckingPath (c.file).getFileNameWithoutExtension();
+    if (c.reversed)                              label = "< " + label;
+    if (! juce::exactlyEqual (c.gainDb, 0.0f))   label << "  " << (c.gainDb > 0 ? "+" : "") << juce::String (c.gainDb, 1) << " dB";
+    g.setColour (base.contrasting (0.95f));
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.drawText (label, r.withHeight (15.0f).getIntersection (lane).reduced (6, 0), juce::Justification::centredLeft);
+    g.setColour (selected ? colours::text : colours::outline);
+    g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, selected ? 1.5f : 1.0f);
 }
 
 void TrackRow::paint (juce::Graphics& g)
@@ -104,64 +222,29 @@ void TrackRow::paint (juce::Graphics& g)
     g.setColour (number % 2 == 0 ? colours::laneAlt : colours::lane);
     g.fillRect (lane);
 
-    const double step = gridStep (view.pixelsPerSecond);
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    for (auto i = (juce::int64) (view.start / step); view.toX ((double) i * step) < (float) lane.getWidth(); ++i)
-        g.fillRect ((float) headerWidth + view.toX ((double) i * step), 0.0f, 1.0f, (float) getHeight());
+    forEachGridLine (view, session.getGrid(), (float) lane.getWidth(), [&] (float x, juce::int64, int beat, bool)
+    {
+        if (x < 0.0f) return;
+        g.setColour (juce::Colours::white.withAlpha (beat == 0 ? 0.09f : 0.035f));
+        g.fillRect ((float) headerWidth + x, 0.0f, 1.0f, (float) getHeight());
+    });
 
     {
         juce::Graphics::ScopedSaveState saved (g);
         g.reduceClipRegion (lane);
-        const double rate = session.getData().sampleRate;
+        const double rate = editor.rate();
+        for (auto& shown : editor.tracks())
+            if (shown.id == id)
+                for (auto& c : shown.clips)
+                    paintClip (g, *t, c);
 
-        for (int i = 0; rate > 0.0 && i < (int) t->clips.size(); ++i)
-        {
-            const auto& c = t->clips[(size_t) i];
-            const auto r = clipBounds (c.start, c.length, rate);
-            if (! r.intersects (lane.toFloat()))
-                continue;
-
-            const auto file = session.getAudioFolder().getChildFile (c.file);
-            const bool missing = session.getMissingFiles().contains (c.file);
-            const auto base = missing ? juce::Colour (0xff6a3a3d) : t->mute ? colour.withMultipliedSaturation (0.15f).darker (0.5f) : colour;
-            const bool selected = i == selectedClip;
-            g.setColour (base.withMultipliedBrightness (0.62f));
-            g.fillRoundedRectangle (r, 3.0f);
-            {
-                juce::Graphics::ScopedSaveState header2 (g);
-                g.reduceClipRegion (r.withHeight (15.0f).getSmallestIntegerContainer());
-                g.setColour (selected ? base.brighter (0.4f) : base);
-                g.fillRoundedRectangle (r, 3.0f);
-            }
-
-            const auto visible = r.withTrimmedTop (16.0f).withTrimmedBottom (1.0f).getIntersection (lane.toFloat());
-            if (missing)
-            {
-                g.setColour (colours::text);
-                g.drawText ("Missing: " + c.file, visible, juce::Justification::centred);
-            }
-            else
-            {
-                auto& thumb = waveforms.get (file);
-                const double from = (double) c.sourceOffset / rate + (visible.getX() - r.getX()) / view.pixelsPerSecond;
-                g.setColour (base.brighter (0.75f));
-                thumb.drawChannels (g, visible.toNearestInt(), from, from + visible.getWidth() / view.pixelsPerSecond, 1.0f);
-            }
-
-            g.setColour (base.contrasting (0.95f));
-            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            g.drawText (file.getFileNameWithoutExtension(), r.withHeight (15.0f).reduced (6, 0), juce::Justification::centredLeft);
-            if (selected)
-            {
-                g.setColour (colours::text);
-                g.drawRoundedRectangle (r.reduced (0.75f), 3.0f, 1.5f);
-            }
-        }
-
-        if (auto take = session.getTake (id); take != nullptr && take->getStartPosition() >= 0 && rate > 0.0)
+        if (auto take = session.getTake (id); take != nullptr && take->getStartPosition() >= 0)
         {
             const auto peaks = take->copyPeaks();
-            const auto r = clipBounds (take->getStartPosition(), (juce::int64) peaks.size() * AudioChunk::capacity, rate);
+            ClipData growing;
+            growing.start = take->getStartPosition();
+            growing.length = (juce::int64) peaks.size() * AudioChunk::capacity;
+            const auto r = editor.bounds (growing, (float) getHeight()).translated ((float) headerWidth, 0.0f);
             g.setColour (colours::record.withMultipliedBrightness (0.5f));
             g.fillRoundedRectangle (r, 3.0f);
             g.setColour (colours::record.brighter (0.4f));
@@ -202,6 +285,7 @@ void TrackRow::resized()
     plugins.setBounds (r.removeFromLeft (30));
     r.removeFromLeft (4);
     input.setBounds (r.removeFromLeft (r.getWidth() / 2 - 4));
+    instrument.setBounds (input.getBounds());
     r.removeFromLeft (6);
     gain.setBounds (r);
 }
@@ -215,21 +299,31 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    if (const auto* t = session.getTrack (id))
-    {
-        const double rate = session.getData().sampleRate;
-        for (int i = (int) t->clips.size(); --i >= 0 && rate > 0.0;)
-        {
-            const auto& c = t->clips[(size_t) i];
-            if (clipBounds (c.start, c.length, rate).contains (e.position))
-            {
-                onSelect (this, i);
-                return;
-            }
-        }
-    }
+    editing = true;
+    editor.mouseDown (number - 1, inLane (e), (float) getHeight(), e.mods, *this);
+}
 
-    onSelect (nullptr, -1);
-    onSeek (juce::jmax (0.0, view.toSeconds (e.position.x - (float) headerWidth)));
+void TrackRow::mouseDrag (const juce::MouseEvent& e)
+{
+    if (editing)
+        editor.mouseDrag (inLane (e), (float) getHeight(), e.mods);
+}
+
+void TrackRow::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (editing, false))
+        editor.mouseUp();
+}
+
+void TrackRow::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (e.eventComponent == this && e.x >= headerWidth ? ArrangeEditor::cursorFor (editor.hitTest (number - 1, inLane (e), (float) getHeight()).zone)
+                                                                   : juce::MouseCursor::NormalCursor);
+}
+
+void TrackRow::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == this && e.x >= headerWidth)
+        editor.doubleClick (number - 1, inLane (e), (float) getHeight());
 }
 } // namespace sf

@@ -33,6 +33,24 @@ One exception is outside our code: `juce::AudioDeviceManager` takes a normally u
 
 Every playback chunk carries its timeline position and a generation number. A seek increases the generation. The audio thread discards older chunks and starts once the disk thread reports that every track has buffered the new position. Playback therefore never starts with some tracks missing.
 
+## Editing and undo
+
+Edits are plain functions on plain data (`AudioEditing/ClipEditing`). Dragging a clip shows the result of running the edit on a copy of the document; letting go runs the same function for real. Undo keeps the previous documents. Undoing the removal of a plugin loads it again with the settings it had; plugins that weren't involved keep running untouched.
+
+Clips on a track are layered: a later clip covers an earlier one, and a fade on the upper clip becomes a crossfade.
+
+## Looping, click and count-in
+
+Playback counts an ever-increasing stream position, and `Loop::map` turns that into a place on the timeline. The disk thread reads ahead through the loop point, so there is no seek and no gap. The count-in is simply a longer lead-in during which only the click is heard.
+
+## MIDI and instruments
+
+An instrument track's notes become a sorted, immutable list of events that travels with the `RenderPlan`. The audio thread finds each block's events by binary search and places them on their exact sample. It tracks which notes are sounding, and releases them on stop, on a jump and at the loop point.
+
+Live notes from keyboards arrive through a queue that the audio thread reads without locking. When recording, each is stamped with what the player was hearing at that moment.
+
+The built-in instruments are presented to the host exactly like installed plugins, so windows, saving, undo, export and delay compensation need nothing special.
+
 ## Plugins
 
 `PluginHost` finds and loads VST3 files. Each file is inspected by a second copy of the app that exits afterwards, so a plugin that crashes or hangs is listed as failed and nothing else is affected.
@@ -51,7 +69,7 @@ Recording is taken before the plugins. An export uses its own copies of the plug
 
 ## Sample rates
 
-A session takes the device's rate at its first recording. If the device later runs at another rate, 581 asks it to switch, and otherwise refuses to play and says why. It never resamples silently. High-quality conversion comes with audio import in Milestone 2.
+A session takes the device's rate at its first recording. If the device later runs at another rate, 581 asks it to switch, and otherwise refuses to play and says why. It never resamples silently. Imported files at another rate are converted once, on import, with errors more than 100 dB down.
 
 ## Session format
 

@@ -43,7 +43,7 @@ private:
 class PluginPicker final : public juce::Component, private juce::ListBoxModel, private juce::ChangeListener, private juce::Timer
 {
 public:
-    PluginPicker (PluginUi& u, juce::String trackId) : ui (u), id (std::move (trackId))
+    PluginPicker (PluginUi& u, juce::String trackId, PluginUi::Purpose p) : ui (u), id (std::move (trackId)), purpose (p)
     {
         search.setTextToShowWhenEmpty ("Search plugins", colours::dimText);
         search.onTextChange = [this] { filter(); };
@@ -89,21 +89,19 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { reload(); }
     void timerCallback() override
     {
-        const int instruments = ui.host.getNumInstruments();
         status.setText (ui.host.isScanning() ? "Looking for plugins... " + juce::String (juce::roundToInt (ui.host.getScanProgress() * 100.0f)) + "%"
                         : all.empty()        ? juce::String ("No effects found yet. Try Manage.")
-                                             : juce::String (all.size()) + " effects"
-                                                 + (instruments > 0 ? ", " + juce::String (instruments) + " instruments (not usable yet)" : ""),
+                                             : juce::String (all.size()) + (purpose == PluginUi::Purpose::effect ? " effects" : " instruments"),
                         juce::dontSendNotification);
     }
 
     void reload()
     {
-        all = ui.host.getEffects();
+        all = purpose == PluginUi::Purpose::effect ? ui.host.getEffects() : ui.host.getInstruments();
         juce::StringArray categories;
         for (auto& d : all)
             for (auto& c : juce::StringArray::fromTokens (d.category, "|", {}))
-                if (c.isNotEmpty() && c != "Fx")
+                if (c.isNotEmpty() && c != "Fx" && c != "Instrument")
                     categories.addIfNotAlreadyThere (c);
         categories.sort (true);
 
@@ -174,8 +172,17 @@ private:
             return;
 
         // Close first: loading can take a moment, and opens a window of its own.
-        juce::MessageManager::callAsync ([&u = ui, track = id, d = shown[(size_t) row]]
+        juce::MessageManager::callAsync ([&u = ui, track = id, d = shown[(size_t) row], what = purpose]
         {
+            if (what != PluginUi::Purpose::effect)
+            {
+                auto target = track;
+                const auto done = what == PluginUi::Purpose::newInstrument ? u.session.addInstrumentTrack (d, target) : u.session.setInstrument (target, d);
+                if (done.failed()) juce::NullCheckedInvocation::invoke (u.onProblem, done);
+                else               u.openInstrument (target);
+                return;
+            }
+
             const auto r = u.session.addPlugin (track, d);
             if (r.failed())
                 juce::NullCheckedInvocation::invoke (u.onProblem, r);
@@ -188,6 +195,7 @@ private:
 
     PluginUi& ui;
     const juce::String id;
+    const PluginUi::Purpose purpose;
     juce::TextEditor search;
     juce::ComboBox category;
     juce::TextButton manage;
@@ -257,7 +265,7 @@ private:
         progress = busy ? (double) host.getScanProgress() : 0.0;
         bar.setVisible (busy);
         status.setText (busy ? "Checking " + host.getScanningName() : juce::String (host.getEffects().size()) + " effects and "
-                                 + juce::String (host.getNumInstruments()) + " instruments found. Instruments can't be used yet.", juce::dontSendNotification);
+                                 + juce::String (host.getInstruments().size()) + " instruments ready, including the built-in ones.", juce::dontSendNotification);
         scanNew.setButtonText (busy ? "Stop" : "Find New Plugins");
         const auto failed = host.getFailed();
         scanAll.setEnabled (! busy);
@@ -290,16 +298,26 @@ PluginUi::~PluginUi() = default;
 
 void PluginUi::openEditor (const juce::String& trackId, int index)
 {
-    const auto slot = session.getSlot (trackId, index);
-    const auto* t = session.getTrack (trackId);
-    if (slot == nullptr || t == nullptr)
+    if (const auto* t = session.getTrack (trackId))
+        openWindow (session.getSlot (trackId, index), t->name);
+}
+
+void PluginUi::openInstrument (const juce::String& trackId)
+{
+    if (const auto* t = session.getTrack (trackId))
+        openWindow (session.getInstrument (trackId), t->name);
+}
+
+void PluginUi::openWindow (const std::shared_ptr<PluginSlot>& slot, const juce::String& trackName)
+{
+    if (slot == nullptr)
         return juce::NullCheckedInvocation::invoke (onProblem, juce::Result::fail ("This plugin isn't available on this computer. Its settings are kept in the session."));
 
     for (auto& w : windows)
         if (w->slot == slot && ! w->closed)
             return w->toFront (true);
 
-    windows.push_back (std::make_unique<Window> (*this, slot, t->name + ": " + slot->getPlugin().getName()));
+    windows.push_back (std::make_unique<Window> (*this, slot, trackName + ": " + slot->getPlugin().getName()));
 }
 
 void PluginUi::update()
@@ -307,9 +325,13 @@ void PluginUi::update()
     const auto stillUsed = [this] (const std::shared_ptr<PluginSlot>& slot)
     {
         for (auto& t : session.getData().tracks)
+        {
+            if (session.getInstrument (t.id) == slot)
+                return true;
             for (int i = 0; i < (int) t.inserts.size(); ++i)
                 if (session.getSlot (t.id, i) == slot)
                     return true;
+        }
         return false;
     };
 
@@ -370,7 +392,15 @@ void PluginUi::showPicker (const juce::String& id, juce::Component& target)
 {
     if (session.isRecording())
         return juce::NullCheckedInvocation::invoke (onProblem, juce::Result::fail ("Stop recording before adding a plugin."));
-    juce::CallOutBox::launchAsynchronously (std::make_unique<PluginPicker> (*this, id), target.getScreenBounds(), nullptr);
+    juce::CallOutBox::launchAsynchronously (std::make_unique<PluginPicker> (*this, id, Purpose::effect), target.getScreenBounds(), nullptr);
+}
+
+void PluginUi::showInstrumentPicker (const juce::String& id, juce::Component& target)
+{
+    if (session.isRecording())
+        return juce::NullCheckedInvocation::invoke (onProblem, juce::Result::fail ("Stop recording before adding an instrument."));
+    juce::CallOutBox::launchAsynchronously (std::make_unique<PluginPicker> (*this, id, id.isEmpty() ? Purpose::newInstrument : Purpose::changeInstrument),
+                                            target.getScreenBounds(), nullptr);
 }
 
 void PluginUi::showScanPanel (juce::Component* centreAround)

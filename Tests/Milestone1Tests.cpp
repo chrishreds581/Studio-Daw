@@ -704,7 +704,7 @@ private:
                 case 5: session.play (random.nextInt (100000)); break;
                 case 6: session.stop(); break;
                 case 7: recordings += session.record (random.nextInt (100000)).wasOk(); break;
-                case 8: session.removeClip (any, 0); break;
+                case 8: session.edit ("Edit", [&] (SessionData& d) { edit::Selection sel; edit::split (d, sel, random.nextInt (100000)); if (random.nextBool()) edit::remove (d, sel); }); if (random.nextInt (4) == 0) session.undo(); break;
                 default: break;
             }
             session.poll();

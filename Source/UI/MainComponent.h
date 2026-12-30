@@ -1,4 +1,5 @@
 #pragma once
+#include "PianoRoll.h"
 #include "Timeline.h"
 #include "../AudioEngine/DeviceController.h"
 
@@ -7,6 +8,7 @@ namespace sf
 class MainComponent final : public juce::Component,
                             private juce::ChangeListener,
                             private juce::Timer,
+                            public juce::FileDragAndDropTarget,
                             private juce::ScrollBar::Listener
 {
 public:
@@ -22,9 +24,8 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    // For the automated UI test
-    SessionController& getSession() { return session; }
-    DeviceController& getDevices()  { return devices; }
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -40,7 +41,13 @@ private:
     void showAudioSettings();
     void togglePlay();
     void toggleRecord();
-    void seek (double seconds);
+    void seek (juce::int64 position);
+    void toggleLoop();
+    void openNotes (const juce::String& clipId);
+    void showImportDialog();
+    void importFiles (const juce::Array<juce::File>&, const juce::String& trackId, juce::int64 position);
+    void showKeyboard();
+    void enableNewMidiInputs();
     void zoom (double factor, double anchorSeconds);
     void viewChanged();
     void setMixView (bool);
@@ -63,9 +70,14 @@ private:
     DeviceController devices { engine };
     WaveformCache waveforms;
     TimelineView view;
+    ArrangeEditor editor { session, view };
 
     juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save As" },
-                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Add Track" };
+                     exportButton { "Export" }, audioButton { "Audio Settings" }, consoleButton { "Console" }, pluginsButton { "Plugins" }, arrangeTab { "Arrange" }, mixTab { "Mix" }, addTrackButton { "+ Audio" }, addInstrumentButton { "+ Instrument" },
+                     undoButton { "Undo" }, redoButton { "Redo" }, importButton { "Import" }, keysButton { "Keys" },
+                     clickButton { "Click" }, countButton { "Count-in" }, loopButton { "Loop" };
+    juce::ComboBox snapBox, signature;
+    juce::Label tempo;
     juce::TextButton zoomOut { "-" }, zoomIn { "+" };
     juce::DrawableButton rewind { "Return to start", juce::DrawableButton::ImageOnButtonBackground },
                          moveButton { "Move transport", juce::DrawableButton::ImageOnButtonBackground },
@@ -75,7 +87,8 @@ private:
     juce::Label clock, titleLabel, deviceLabel, statsLabel, emptyLabel;
     LevelMeter masterMeter { false };
 
-    TimeRuler ruler { view };
+    TimeRuler ruler { session, view };
+    PianoRoll pianoRoll { session, engine.getMidiInput() };
     Console console { pluginUi };
     juce::Viewport viewport;
     juce::Component rowHolder;
@@ -84,6 +97,8 @@ private:
     juce::StringArray inputNames;
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::DocumentWindow> keyboardWindow;
+    juce::StringArray seenMidiInputs;
     int ticks = 0;
     bool mixView = false;
     juce::Rectangle<int> transportArea;

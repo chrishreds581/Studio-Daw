@@ -17,6 +17,10 @@
 | Sessions | Reopening restores everything; damaged files are refused |
 | Real-time safety | No allocation in engine callbacks (Linux also checks `malloc`) |
 | Plugins | A real VST3 is found, loaded, saved, reopened and exported; one that crashes during scanning does no harm; tracks stay sample-exact with 1000 samples of plugin latency; recordings stay clean |
+| Editing | Every operation gives the right samples; crossfades, reversed clips and loops are checked sample by sample; undo and redo restore the document exactly |
+| Click | On every beat; a one-bar count-in lasts exactly one bar |
+| Conversion | Sample-rate conversion errors and aliases are below -100 dB |
+| Instruments | Every built-in preset sounds, stops and reopens; notes start on the exact sample and in tune; nothing hangs; live playing is recorded in time |
 | Load | 64 tracks without a dropout |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 

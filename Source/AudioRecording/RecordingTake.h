@@ -52,7 +52,6 @@ private:
 
     juce::File file;
     const int channels;
-    const double rate;
     ChunkFifo fifo;
     AudioChunk* current = nullptr;     // audio thread only
 

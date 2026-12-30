@@ -14,6 +14,9 @@ public:
     void showTrackMenu (const juce::String& trackId, juce::Component& target);
     void showSlotMenu (const juce::String& trackId, int index, juce::Component& target);
     void showPicker (const juce::String& trackId, juce::Component& target);
+    /** Chooses an instrument for a new track, or a different one for `trackId`. */
+    void showInstrumentPicker (const juce::String& trackId, juce::Component& target);
+    void openInstrument (const juce::String& trackId);
     void showScanPanel (juce::Component* centreAround);
     void openEditor (const juce::String& trackId, int index);
 
@@ -27,8 +30,11 @@ public:
     SessionController& session;
     PluginHost& host;
 
+    enum class Purpose { effect, newInstrument, changeInstrument };
+
 private:
     class Window;
+    void openWindow (const std::shared_ptr<PluginSlot>&, const juce::String& trackName);
     juce::PopupMenu slotMenu (const juce::String& trackId, int index);
     std::vector<std::unique_ptr<Window>> windows;
     bool inFront = true;

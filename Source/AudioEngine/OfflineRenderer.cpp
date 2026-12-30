@@ -3,7 +3,7 @@
 
 namespace sf
 {
-juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, float masterGain, juce::int64 length,
+juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, Tempo tempo, float masterGain, juce::int64 length,
                              double sampleRate, int bitDepth, const juce::File& destination,
                              const std::function<bool (double)>& progress)
 {
@@ -33,14 +33,21 @@ juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, float masterGain
         PositionInfo info;
     } playHead;
     playHead.info.setIsPlaying (true);
-    playHead.info.setBpm (120.0);
+    playHead.info.setBpm (tempo.bpm);
+    playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { tempo.beats, tempo.unit });
 
     int leadIn = 0;
     double tail = 0.0;
     for (auto& t : tracks)
+        if (t.instrument != nullptr)
+            tail = 2.0;                   // room for the last notes to ring out
+    for (auto& t : tracks)
     {
-        leadIn = juce::jmax (leadIn, t.inserts.getLatency());
-        for (auto& p : t.inserts.slots)
+        leadIn = juce::jmax (leadIn, t.getLatency());
+        auto all = t.inserts.slots;
+        if (t.instrument != nullptr)
+            all.push_back (t.instrument);
+        for (auto& p : all)
         {
             p->getPlugin().setNonRealtime (true);
             p->getPlugin().setPlayHead (&playHead);
@@ -49,7 +56,9 @@ juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, float masterGain
                 tail = juce::jmax (tail, juce::jmin (10.0, seconds));
         }
     }
-    const juce::ScopeGuard detach { [&] { for (auto& t : tracks) for (auto& p : t.inserts.slots) p->getPlugin().setPlayHead (nullptr); } };
+    const juce::ScopeGuard detach { [&] { for (auto& t : tracks) for (auto& p : t.inserts.slots) p->getPlugin().setPlayHead (nullptr);
+                                           for (auto& t : tracks) if (t.instrument != nullptr) t.instrument->getPlugin().setPlayHead (nullptr); } };
+    juce::MidiBuffer events;
     length += (juce::int64) (tail * sampleRate);
 
     float left[block], right[block], mixL[block], mixR[block];
@@ -62,13 +71,24 @@ juce::Result renderMixToWav (std::vector<OfflineTrack>& tracks, float masterGain
         const int n = (int) (n64 = juce::jmin ((juce::int64) block, (pos < 0 ? 0 : length) - pos));
         playHead.info.setTimeInSamples (juce::jmax ((juce::int64) 0, pos));
         playHead.info.setTimeInSeconds ((double) juce::jmax ((juce::int64) 0, pos) / sampleRate);
+        playHead.info.setPpqPosition ((double) juce::jmax ((juce::int64) 0, pos) / tempo.samplesPerQuarter (sampleRate));
         juce::FloatVectorOperations::clear (mixL, n);
         juce::FloatVectorOperations::clear (mixR, n);
 
         for (auto& t : tracks)
         {
             const auto g = panGains (t.gain, t.pan, t.stereo);
-            renderClips (t.clips, pos + t.inserts.getLatency(), n, left, right);
+            const auto from = pos + t.getLatency();
+            renderClips (t.clips, from, n, left, right);
+            if (t.instrument != nullptr)
+            {
+                events.clear();
+                if (t.midi != nullptr)
+                    for (auto it = std::lower_bound (t.midi->events.begin(), t.midi->events.end(), from, [] (auto& e, juce::int64 p) { return e.position < p; });
+                         it != t.midi->events.end() && it->position < from + n; ++it)
+                        events.addEvent (it->data, it->size, (int) (it->position - from));
+                t.instrument->process (left, right, n, &events);
+            }
             t.inserts.process (left, right, n);
             juce::FloatVectorOperations::multiply (left, g.left, n);
             juce::FloatVectorOperations::multiply (right, g.right, n);

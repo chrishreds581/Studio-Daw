@@ -4,7 +4,7 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, overdubs, plays back and mixes down audio, and runs VST3 effects. It has no MIDI, instruments or clip editing yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has no automation, buses, time-stretching or built-in effects yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
@@ -15,12 +15,19 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Recording onto any number of armed tracks, mono or stereo, as 16-bit, 24-bit or 32-bit float WAV
 - Overdubs placed using the round-trip latency the driver reports, with a manual offset for interfaces that report it wrongly
 - A console with level, pan, mute, solo, input monitoring and metering per track, plus a master fader
+- Clip editing: move, trim, split, duplicate, fades, crossfades, clip gain and reverse, with undo for everything
+- Tempo, time signature, snap, metronome, count-in and seamless looping
+- Import of WAV, AIFF, FLAC, MP3, Ogg and MIDI files, by dragging them in
+- Instrument tracks: your VST3 instruments, or the built-in synth, electric piano, drums and sampler
+- MIDI recording from any keyboard, and a note editor with velocity and quantize
 - VST3 effects on every track: up to eight each, with their own windows, live monitoring, automatic delay compensation, and settings saved in the session
 - Core Audio on macOS; ASIO and WASAPI on Windows
 - A docked console, or a full-window mixer on the **Mix** tab (F2 and F3 switch views)
 - A transport bar you can keep at the top or bottom
 - Recovery when an interface is unplugged, and recovery of takes after a crash
 - Sessions that save, reopen and copy with their audio; mix export to WAV
+
+![Writing drums in the note editor](Documentation/Images/notes.png)
 
 ## Get it
 
@@ -53,6 +60,29 @@ It builds and tests the app and opens `581.dmg`. Use `bash ~/581/build-on-mac.sh
 To add an amp or effect, click **FX** on the track and choose a plugin. Your recording stays clean, so you can change the sound later.
 
 To hear yourself through 581, press **I** on the track. Use headphones.
+
+## Make a drum part
+
+1. Click **+ Instrument** and choose **581 Drums**, or a drum plugin of your own.
+2. Double-click the track to add a bar, then click in the note editor to write hits.
+3. Press **L** to loop it and Space to play.
+
+To play it live instead, press **R** on the track and use a MIDI keyboard or pads, or click **Keys** for one on the screen.
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| Space, Enter, R | Play or stop, return to start, record |
+| L, C | Loop, metronome |
+| S, D, Delete | Split at the playhead, duplicate, delete |
+| Ctrl/Cmd + Z, Shift + Z | Undo, redo |
+| Ctrl/Cmd + X, C, V, A | Cut, copy, paste, select all |
+| Left, Right | Nudge clips by the snap step |
+| Ctrl/Cmd + Up, Down | Clip gain |
+| F2, F3 | Arrange, Mix |
+| Alt while dragging | Ignore snap |
+| Ctrl/Cmd + wheel | Zoom |
 
 ## Documentation
 

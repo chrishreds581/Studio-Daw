@@ -30,12 +30,13 @@ public:
         return entries;
     }
 
-    void relocate (juce::uint32 newGeneration, juce::int64 pos, int readAhead)
+    void relocate (juce::uint32 newGeneration, juce::int64 pos, int readAhead, Loop newLoop)
     {
         const std::lock_guard<std::mutex> l (lock);
         targetGeneration = newGeneration;
         targetPosition = pos;
         targetReadAhead = readAhead;
+        targetLoop = newLoop;
         notify();
     }
 
@@ -52,12 +53,14 @@ private:
             juce::uint32 wanted;
             juce::int64 target;
             int readAhead;
+            Loop wantedLoop;
             {
                 const std::lock_guard<std::mutex> l (lock);
                 work = entries;
                 wanted = targetGeneration;
                 target = targetPosition;
                 readAhead = targetReadAhead;
+                wantedLoop = targetLoop;
             }
 
             bool busy = false, allPrimed = true;
@@ -75,7 +78,7 @@ private:
                 auto& s = e.track->playback;
 
                 if (s.getDiskGeneration() != wanted)
-                    s.relocate (wanted, playhead);
+                    s.relocate (wanted, playhead, wantedLoop);
 
                 if (wanted != 0)
                     for (int i = 0; i < 4 && s.fillOne (playhead); ++i)
@@ -104,12 +107,15 @@ private:
     juce::uint32 targetGeneration = 0;
     juce::int64 targetPosition = 0;
     int targetReadAhead = 0;
+    Loop targetLoop;
 };
 
 //==============================================================================
 AudioEngine::AudioEngine()
 {
     inputMap.fill (-1);
+    liveMidi.ensureSize (16384);
+    trackMidi.ensureSize (65536);
     disk = std::make_unique<DiskThread> (*this);
 }
 
@@ -121,15 +127,15 @@ AudioEngine::~AudioEngine()
     delete plan;
 }
 
-void AudioEngine::setTracks (std::vector<PlanEntry> entries)
+void AudioEngine::setTracks (std::vector<PlanEntry> entries, std::shared_ptr<MidiTake> midiTake)
 {
     leadIn = 0;
     for (auto& e : entries)
-        if (e.inserts != nullptr)
-            leadIn = juce::jmax (leadIn, e.inserts->getLatency());
+        leadIn = juce::jmax (leadIn, e.getLatency());
 
     auto next = std::make_unique<RenderPlan>();
     next->entries = entries;
+    next->midiTake = std::move (midiTake);
     disk->setEntries (std::move (entries));
     delete pendingPlan.exchange (next.release(), std::memory_order_acq_rel);
 
@@ -144,7 +150,7 @@ bool AudioEngine::send (Command c) noexcept
     return scope.blockSize1 + scope.blockSize2 == 1;
 }
 
-bool AudioEngine::play (juce::int64 pos, bool record)
+bool AudioEngine::play (juce::int64 pos, bool record, int countIn)
 {
     if (! deviceRunning.load())
         return false;
@@ -153,14 +159,16 @@ bool AudioEngine::play (juce::int64 pos, bool record)
     if (++lastGeneration == 0)
         ++lastGeneration;
 
-    disk->relocate (lastGeneration, pos - leadIn, leadIn);
-    return send ({ record ? Command::Type::record : Command::Type::play, pos, lastGeneration, leadIn });
+    // Starting after the end of the loop plays on past it.
+    const auto useLoop = record || pos >= loop.end ? Loop() : loop;
+    disk->relocate (lastGeneration, pos - leadIn - countIn, leadIn, useLoop);
+    return send ({ record ? Command::Type::record : Command::Type::play, pos, lastGeneration, leadIn, countIn, useLoop });
 }
 
 void AudioEngine::stop()
 {
     if (deviceRunning.load())
-        send ({ Command::Type::stop, 0, 0, 0 });
+        send ({ Command::Type::stop, 0, 0, 0, 0, {} });
 }
 
 void AudioEngine::locate (juce::int64 pos)
@@ -168,7 +176,7 @@ void AudioEngine::locate (juce::int64 pos)
     pos = juce::jmax ((juce::int64) 0, pos);
 
     if (deviceRunning.load())
-        send ({ Command::Type::locate, pos, 0, 0 });
+        send ({ Command::Type::locate, pos, 0, 0, 0, {} });
     else
         position.store (pos);
 }
@@ -197,6 +205,7 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     const auto rate = device->getCurrentSampleRate();
     sampleRate.store (rate);
+    outputLatency.store (device->getOutputLatencyInSamples());
     deviceLatency.store (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
 
     const auto active = device->getActiveInputChannels();
@@ -213,6 +222,8 @@ void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         for (auto& e : plan->entries)
         {
             e.track->smoothersReady = false;
+            if (e.instrument != nullptr && ! juce::approximatelyEqual (e.instrument->getPreparedRate(), rate))
+                e.instrument->prepare (rate);
             if (e.inserts != nullptr)
                 for (auto& p : e.inserts->slots)
                     if (! juce::approximatelyEqual (p->getPreparedRate(), rate))
@@ -252,6 +263,9 @@ void AudioEngine::finishTakes() noexcept
         for (auto& e : plan->entries)
             if (e.take != nullptr)
                 e.take->finish();
+
+    if (plan != nullptr && plan->midiTake != nullptr && ! plan->midiTake->isClosed())
+        plan->midiTake->finish (position.load());
 }
 
 void AudioEngine::enterStopped() noexcept
@@ -261,6 +275,7 @@ void AudioEngine::enterStopped() noexcept
         finishTakes();
 
     capturing = stopping = false;
+    countingIn.store (false);
     tailRemaining = 0;
 
     if (pendingLocate >= 0)
@@ -275,7 +290,10 @@ void AudioEngine::handleCommands (int numCommands) noexcept
     {
         generation = c.generation;
         startPos = capturePos = c.position;
-        playPos = c.position - c.leadIn;
+        playPos = c.position - c.leadIn - c.countIn;
+        countInLength = c.countIn;
+        activeLoop = c.loop;
+        countingIn.store (c.countIn > 0);
         position.store (startPos);
         streamPosition.store (playPos);
         adoptedGeneration.store (generation, std::memory_order_release);
@@ -354,7 +372,133 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
         processSlice (in, numIn, out, numOut, offset, n);
     }
 
+    callbackTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
+
     callbackCount.fetch_add (1, std::memory_order_relaxed);
+}
+
+void AudioEngine::setTempo (Tempo t) noexcept
+{
+    bpm.store (t.bpm);
+    beatsPerBar.store (t.beats);
+    beatUnit.store (t.unit);
+}
+
+void AudioEngine::addClicks (int n) noexcept
+{
+    const bool always = metronome.load (std::memory_order_relaxed);
+    if (! always && playPos >= startPos)
+        return;
+
+    const auto rate = sampleRate.load (std::memory_order_relaxed);
+    const Tempo tempo { bpm.load (std::memory_order_relaxed), beatsPerBar.load (std::memory_order_relaxed), beatUnit.load (std::memory_order_relaxed) };
+    const double beat = tempo.samplesPerBeat (rate);
+    const float level = clickGain.load (std::memory_order_relaxed);
+    const double length = rate * 0.03;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const auto stream = playPos + i;
+        if (stream < startPos - countInLength || (! always && stream >= startPos))
+            continue;
+
+        const auto at = stream < startPos ? stream : activeLoop.map (stream);
+        const auto index = (juce::int64) std::floor (((double) at + 0.5) / beat);
+        const double age = (double) (at - std::llround ((double) index * beat));
+
+        if (age < length)
+        {
+            const bool accent = ((index % tempo.beats) + tempo.beats) % tempo.beats == 0;
+            const float s = level * (float) (std::sin (juce::MathConstants<double>::twoPi * (accent ? 1760.0 : 1175.0) * age / rate)
+                                             * std::exp (-age / (rate * 0.006)));
+            mixL[i] += s;
+            mixR[i] += s;
+        }
+    }
+}
+
+void AudioEngine::collectLiveMidi (int n) noexcept
+{
+    liveMidi.clear();
+    const auto rate = sampleRate.load (std::memory_order_relaxed);
+    auto* take = plan != nullptr && capturing ? plan->midiTake.get() : nullptr;
+
+    // Spreading events over this block the way they arrived over the last one keeps their timing even.
+    midiInput.drain (512, [&] (const MidiInputQueue::Item& e)
+    {
+        const int offset = juce::jlimit (0, n - 1, (int) ((e.seconds - callbackTime) * rate));
+        liveMidi.addEvent (e.data, e.size, offset);
+
+        if (take != nullptr)
+        {
+            // What was played goes with what was being heard, one output latency ago. A note just ahead of the
+            // first beat, during the count-in, belongs to it.
+            const auto at = playPos + offset - outputLatency.load (std::memory_order_relaxed);
+            if (at >= startPos - (juce::int64) (rate * 0.12))
+                take->push ({ juce::jmax (startPos, at), { e.data[0], e.data[1], e.data[2] }, e.size });
+        }
+    });
+}
+
+void AudioEngine::playInstrument (PlanEntry& e, juce::int64 readPos, bool playing, int n) noexcept
+{
+    auto& t = *e.track;
+    trackMidi.clear();
+
+    const auto release = [this] (std::bitset<128>& notes, int offset)
+    {
+        for (int k = 0; notes.any() && k < 128; ++k)
+            if (notes[(size_t) k])
+            {
+                const juce::uint8 off[] = { 0x80, (juce::uint8) k, 0 };
+                trackMidi.addEvent (off, 3, offset);
+                notes.reset ((size_t) k);
+            }
+    };
+
+    // Stopping or jumping mustn't leave notes hanging.
+    if (! playing || t.midiGeneration != generation)
+        release (t.sounding, 0);
+    t.midiGeneration = generation;
+
+    if (playing && e.midi != nullptr)
+    {
+        const auto& events = e.midi->events;
+        for (int done = juce::jmax (0, (int) juce::jmin ((juce::int64) n, startPos - readPos)); done < n;)
+        {
+            const auto stream = readPos + done;
+            const auto wrap = activeLoop.untilWrap (stream);
+            const int run = (int) juce::jmin ((juce::int64) (n - done), wrap);
+            const auto from = activeLoop.map (stream);
+
+            for (auto it = std::lower_bound (events.begin(), events.end(), from, [] (auto& ev, juce::int64 p) { return ev.position < p; });
+                 it != events.end() && it->position < from + run; ++it)
+            {
+                trackMidi.addEvent (it->data, it->size, done + (int) (it->position - from));
+                t.sounding.set (it->data[1], (it->data[0] & 0xf0) == 0x90);
+            }
+
+            done += run;
+            if (run == wrap)
+                release (t.sounding, juce::jmin (done, n - 1));
+        }
+    }
+
+    if (t.playsKeys.load (std::memory_order_relaxed))
+    {
+        for (const auto m : liveMidi)
+        {
+            trackMidi.addEvent (m.data, m.numBytes, m.samplePosition);
+            if (const int type = m.data[0] & 0xf0; type == 0x90 || type == 0x80)
+                t.live.set (m.data[1] & 0x7f, type == 0x90 && m.data[2] > 0);
+        }
+    }
+    else
+    {
+        release (t.live, 0);
+    }
+
+    e.instrument->process (trackL, trackR, n, &trackMidi);
 }
 
 void AudioEngine::processSlice (const float* const* in, int numIn, float* const* out, int numOut,
@@ -368,11 +512,20 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
     juce::FloatVectorOperations::clear (mixL, n);
     juce::FloatVectorOperations::clear (mixR, n);
 
-    playHead.info.setTimeInSamples (juce::jmax (playPos, startPos));
-    playHead.info.setTimeInSeconds ((double) juce::jmax (playPos, startPos) / juce::jmax (1.0, sampleRate.load (std::memory_order_relaxed)));
+    const Tempo tempo { bpm.load (std::memory_order_relaxed), beatsPerBar.load (std::memory_order_relaxed), beatUnit.load (std::memory_order_relaxed) };
+    const auto rate = juce::jmax (1.0, sampleRate.load (std::memory_order_relaxed));
+    const auto here = activeLoop.map (juce::jmax (playPos, startPos));
+    playHead.info.setTimeInSamples (here);
+    playHead.info.setTimeInSeconds ((double) here / rate);
+    playHead.info.setPpqPosition ((double) here / tempo.samplesPerQuarter (rate));
+    playHead.info.setPpqPositionOfLastBarStart (std::floor ((double) here / tempo.samplesPerBar (rate)) * tempo.beats * 4.0 / tempo.unit);
+    playHead.info.setTimeSignature (juce::AudioPlayHead::TimeSignature { tempo.beats, tempo.unit });
+    playHead.info.setIsLooping (activeLoop.isActive());
     playHead.info.setIsPlaying (playing);
     playHead.info.setIsRecording (capture);
-    playHead.info.setBpm (120.0);                    // until there is a tempo track
+    playHead.info.setBpm (tempo.bpm);
+
+    collectLiveMidi (n);
 
     // A short ramp hides the discontinuity when playback starts or stops mid-waveform.
     const int ramp = juce::jmin (n, 256);
@@ -404,7 +557,7 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
             t.inputMeter.push (0, inL, n);
             t.inputMeter.push (1, inR, n);
 
-            const auto readPos = playPos + (e.inserts != nullptr ? e.inserts->getLatency() : 0);
+            const auto readPos = playPos + e.getLatency();
 
             if (playing)
                 missing += t.playback.read (generation, readPos, trackL, trackR, n);
@@ -445,7 +598,13 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
             if (recordingThis)
                 e.take->push (capturePos, inL, inR, captureFrames);
 
-            if (t.monitor.load (std::memory_order_relaxed))
+            if (e.instrument != nullptr)
+            {
+                juce::FloatVectorOperations::clear (trackL, n);
+                juce::FloatVectorOperations::clear (trackR, n);
+                playInstrument (e, readPos, playing, n);
+            }
+            else if (t.monitor.load (std::memory_order_relaxed))
             {
                 juce::FloatVectorOperations::add (trackL, inL, n);
                 juce::FloatVectorOperations::add (trackR, inR, n);
@@ -495,6 +654,9 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
         mixR[i] = std::isfinite (r) ? r : 0.0f;
     }
 
+    if (playing)
+        addClicks (n);
+
     masterMeter.push (0, mixL, n);
     masterMeter.push (1, mixR, n);
 
@@ -522,7 +684,9 @@ void AudioEngine::processSlice (const float* const* in, int numIn, float* const*
     {
         playPos += n;
         streamPosition.store (playPos, std::memory_order_relaxed);
-        position.store (juce::jmax (playPos, startPos), std::memory_order_relaxed);
+        position.store (activeLoop.map (juce::jmax (playPos, startPos)), std::memory_order_relaxed);
+        if (playPos >= startPos)
+            countingIn.store (false, std::memory_order_relaxed);
 
         if (stopping)
         {

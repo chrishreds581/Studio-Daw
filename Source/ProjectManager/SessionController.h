@@ -3,6 +3,9 @@
 #include "../AudioEngine/AudioEngine.h"
 #include "../AudioEngine/OfflineRenderer.h"
 #include "../PluginHost/PluginHost.h"
+#include "../AudioEditing/AudioImport.h"
+#include "../AudioEditing/ClipEditing.h"
+#include "../AudioEditing/TimeGrid.h"
 #include <juce_events/juce_events.h>
 #include <map>
 
@@ -33,13 +36,42 @@ public:
     int getNumRecoveredTakes() const noexcept     { return recoveredTakes; }
     const juce::StringArray& getMissingFiles() const noexcept { return missingFiles; }
 
+    // Editing ----------------------------------------------------------------
+    /** Applies any change to the document as one undoable step. Steps with the same non-empty `mergeKey` in quick
+        succession, such as a fader being dragged, become one. Refused while recording. */
+    bool edit (const juce::String& name, const std::function<void (SessionData&)>&, const juce::String& mergeKey = {});
+    /** Undoes or redoes clips, tracks, levels, tempo and plugins. A plugin's own settings are left to the plugin. */
+    void undo();
+    void redo();
+    juce::String getUndoName() const              { return undoSteps.empty() ? juce::String() : undoSteps.back().name; }
+    juce::String getRedoName() const              { return redoSteps.empty() ? juce::String() : redoSteps.back().name; }
+
+    TimeGrid getGrid() const;
+    /** Settings that aren't worth an undo step. */
+    void setMetronome (bool);
+    void setCountIn (int bars);
+    void setSnap (double division);
+    void setLoop (bool on, Loop);
+
+    /** Places imported audio on a track, or on new tracks if `trackId` is empty. */
+    void addImportedAudio (const std::vector<ImportedAudio>&, const juce::String& trackId, juce::int64 position);
+    /** Adds an instrument track for each part of a .mid file. */
+    juce::Result importMidiFile (const juce::File&, juce::int64 position);
+    static juce::Result exportMidiFile (const ClipData&, Tempo, const juce::File&);
+
     // Tracks -----------------------------------------------------------------
     juce::String addTrack (const juce::String& name = {});
+    /** Adds a track that plays `instrument`, ready for the keyboard. Empty id and an error on failure. */
+    juce::Result addInstrumentTrack (const juce::PluginDescription&, juce::String& newTrackId);
+    /** Swaps the instrument, keeping the notes. */
+    juce::Result setInstrument (const juce::String& trackId, const juce::PluginDescription&);
+    std::shared_ptr<PluginSlot> getInstrument (const juce::String& trackId) const;
+    /** The instrument whose notes are being edited; it sounds live keys even when not armed. */
+    void setPreviewTrack (const juce::String& trackId);
     void removeTrack (const juce::String& id);
     const TrackData* getTrack (const juce::String& id) const;
     /** Changes a track's settings (not its clips) and applies them to the engine. */
-    void editTrack (const juce::String& id, const std::function<void (TrackData&)>&);
-    void removeClip (const juce::String& trackId, int index);
+    void editTrack (const juce::String& id, const std::function<void (TrackData&)>&, const juce::String& undoName = {});
     void setMasterDb (float);
     void setRecordOffset (int samples);
     void setBitDepth (int);
@@ -61,7 +93,7 @@ public:
     /** Records onto every armed track. The session is saved first so the take can be recovered. */
     juce::Result record (juce::int64 position);
     void stop();
-    bool isRecording() const noexcept             { return ! takes.empty(); }
+    bool isRecording() const noexcept             { return ! takes.empty() || midiTake != nullptr; }
     std::shared_ptr<RecordingTake> getTake (const juce::String& trackId) const;
     /** Turns finished takes into clips. Call regularly; returns true if anything changed. */
     bool poll();
@@ -77,9 +109,15 @@ private:
 
     juce::File getJournalFile() const { return file.getSiblingFile (".recording.json"); }
     TrackData* findTrack (const juce::String& id);
-    ClipSources openClips (const TrackData&, bool reportMissing);
+    ClipSources openClips (const TrackData&, bool forPlayback);
     juce::Result checkSampleRate() const;
     void rebuildEngine();
+    std::shared_ptr<juce::AudioFormatReader> openReader (const juce::String& name);
+    void relocateIfPlaying();
+    struct Step { juce::String name, mergeKey; SessionData before; juce::uint32 time; };
+    void pushUndo (const juce::String& name, const juce::String& mergeKey);
+    void restore (SessionData);
+    void captureState (InsertData&, const std::shared_ptr<PluginSlot>&);
     void applyParameters (const TrackData&);
     void recoverTakes();
     std::shared_ptr<PluginSlot> instantiate (const InsertData&, double rate, juce::String& error);
@@ -97,11 +135,17 @@ private:
     std::map<juce::String, std::shared_ptr<TrackRuntime>> runtimes;
     using Slots = std::vector<std::shared_ptr<PluginSlot>>;     // parallel to TrackData::inserts
     std::map<juce::String, Slots> plugins;
+    std::map<juce::String, std::shared_ptr<PluginSlot>> instruments;     // by track id
     Slots retiredPlugins;              // kept until the engine lets go, so they are always deleted on this thread
     juce::StringArray pluginProblems;
     PluginHost* const host;
     double runtimeRate = 0.0;
     std::vector<ActiveTake> takes;
+    std::shared_ptr<MidiTake> midiTake;
+    juce::int64 midiTakeStart = 0;
+    std::vector<Step> undoSteps, redoSteps;
+    std::map<juce::String, std::shared_ptr<juce::AudioFormatReader>> readers;     // used for playback by the disk thread only
+    juce::String previewTrack;
     bool dirty = false;
     int recoveredTakes = 0;
     juce::StringArray missingFiles;

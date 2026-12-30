@@ -1,16 +1,9 @@
 #pragma once
+#include "ArrangeEditor.h"
 #include "TrackControls.h"
 
 namespace sf
 {
-/** What part of the timeline is visible; shared by the ruler and every lane. */
-struct TimelineView
-{
-    double start = 0.0, pixelsPerSecond = 60.0;     // seconds
-    double toSeconds (float x) const { return start + x / pixelsPerSecond; }
-    float  toX (double seconds) const { return (float) ((seconds - start) * pixelsPerSecond); }
-};
-
 /** Builds waveform overviews in the background, one per audio file. */
 class WaveformCache final : private juce::ChangeListener
 {
@@ -26,19 +19,29 @@ private:
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
 };
 
-class TimeRuler final : public juce::Component
+/** Bars along the top. Click the lower part to move the playhead; drag along the upper part to set the loop. */
+class TimeRuler final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit TimeRuler (const TimelineView& v) : view (v) {}
+    TimeRuler (SessionController& s, const TimelineView& v) : session (s), view (v)
+    {
+        setTooltip ("Click to move the playhead. Drag along the top edge to set a loop.");
+    }
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent& e) override { seek (e); }
-    void mouseDrag (const juce::MouseEvent& e) override { seek (e); }
-    std::function<void (double)> onSeek;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    std::function<void (juce::int64)> onSeek;
     double playhead = 0.0;
 
 private:
-    void seek (const juce::MouseEvent& e) { onSeek (juce::jmax (0.0, view.toSeconds (e.position.x))); }
+    static constexpr int loopHeight = 10;
+    juce::int64 at (const juce::MouseEvent&) const;
+    SessionController& session;
     const TimelineView& view;
+    bool settingLoop = false;
+    juce::int64 loopFrom = 0;
+    Loop dragged;
 };
 
 /** One track in the arrangement: controls on the left, clips on the right. */
@@ -47,21 +50,25 @@ class TrackRow final : public TrackControls
 public:
     static constexpr int headerWidth = 288, height = 72;
 
-    TrackRow (PluginUi&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
+    TrackRow (PluginUi&, ArrangeEditor&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
 
     void refresh (const juce::StringArray& inputNames, bool recording) override;
     void tick (double playhead);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
-
-    int selectedClip = -1;
-    std::function<void (TrackRow*, int clip)> onSelect;
-    std::function<void (double)> onSeek;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     juce::Rectangle<int> laneBounds() const { return getLocalBounds().withTrimmedLeft (headerWidth); }
-    juce::Rectangle<float> clipBounds (juce::int64 start, juce::int64 length, double rate) const;
+    static juce::Point<float> inLane (const juce::MouseEvent& e) { return e.position.translated (-(float) headerWidth, 0.0f); }
+    void paintClip (juce::Graphics&, const TrackData&, const ClipData&);
+
+    ArrangeEditor& editor;
+    bool editing = false;
 
     const TimelineView& view;
     WaveformCache& waveforms;

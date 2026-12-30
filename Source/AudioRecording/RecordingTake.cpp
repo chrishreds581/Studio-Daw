@@ -3,7 +3,7 @@
 namespace sf
 {
 RecordingTake::RecordingTake (juce::File f, double sampleRate, int numChannels)
-    : file (std::move (f)), channels (numChannels), rate (sampleRate),
+    : file (std::move (f)), channels (numChannels),
       fifo (chunksForSeconds (4.0, sampleRate))
 {
 }

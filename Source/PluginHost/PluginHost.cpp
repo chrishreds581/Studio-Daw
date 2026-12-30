@@ -1,4 +1,5 @@
 #include "PluginHost.h"
+#include "../Instruments/BuiltInInstruments.h"
 
 namespace sf
 {
@@ -15,6 +16,7 @@ PluginHost::PluginHost (const juce::File& folder)
       listFile (folder.getChildFile ("Plugins.xml")), loadingMarker (folder.getChildFile (".loading-plugin"))
 {
     juce::addDefaultFormatsToManager (formats);
+    formats.addFormat (createBuiltInFormat());
 
     if (const auto xml = juce::parseXML (listFile))
     {
@@ -213,12 +215,18 @@ std::vector<juce::PluginDescription> PluginHost::getEffects() const
     return effects;
 }
 
-int PluginHost::getNumInstruments() const
+std::vector<juce::PluginDescription> PluginHost::getInstruments() const
 {
-    int n = 0;
-    for (auto& d : known.getTypes())
-        n += d.isInstrument || d.numInputChannels == 0;
-    return n;
+    auto result = getBuiltInInstruments();
+    const auto builtIn = (std::ptrdiff_t) result.size();
+    for (auto d : known.getTypes())
+        if (d.isInstrument || d.numInputChannels == 0)
+        {
+            d.isInstrument = true;
+            result.push_back (d);
+        }
+    std::sort (result.begin() + builtIn, result.end(), [] (auto& x, auto& y) { return x.name.compareIgnoreCase (y.name) < 0; });
+    return result;
 }
 
 bool PluginHost::isFavourite (const juce::PluginDescription& d) const { return favourites.contains (d.createIdentifierString()); }
@@ -244,7 +252,7 @@ std::shared_ptr<PluginSlot> PluginHost::load (const juce::PluginDescription& d, 
     loadingMarker.getParentDirectory().createDirectory();
     loadingMarker.replaceWithText (d.fileOrIdentifier);
 
-    auto slot = PluginSlot::create (formats.createPluginInstance (d, rate, PluginSlot::maxBlock, error), rate, error);
+    auto slot = PluginSlot::create (formats.createPluginInstance (d, rate, PluginSlot::maxBlock, error), rate, d.isInstrument, error);
     if (slot == nullptr && error.isEmpty())
         error = d.name + " couldn't be loaded.";
 

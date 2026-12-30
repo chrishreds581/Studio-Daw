@@ -1,4 +1,5 @@
 #include "SessionController.h"
+#include "../Instruments/BuiltInInstruments.h"
 
 namespace sf
 {
@@ -27,6 +28,9 @@ void SessionController::createNew (const juce::File& f)
     jassert (! isRecording());
     file = f;
     data = {};
+    readers.clear();
+    undoSteps.clear();
+    redoSteps.clear();
     retireAllPlugins();
     pluginProblems.clear();
     runtimes.clear();
@@ -49,6 +53,9 @@ juce::Result SessionController::open (const juce::File& f)
 
     data = std::move (loaded);
     file = f;
+    readers.clear();
+    undoSteps.clear();
+    redoSteps.clear();
     retireAllPlugins();
     runtimes.clear();
     recoveredTakes = 0;
@@ -92,6 +99,7 @@ juce::Result SessionController::saveCopyTo (const juce::File& newFile)
             }
 
         file = newFile;
+        readers.clear();
         rebuildEngine();
     }
 
@@ -118,11 +126,19 @@ void SessionController::recoverTakes()
         if (alreadyPlaced)
             continue;
 
-        track->clips.push_back ({ jt.file, jt.start, jt.latency, reader->lengthInSamples - jt.latency });
+        ClipData c;
+        c.file = jt.file;
+        c.start = jt.start;
+        c.sourceOffset = jt.latency;
+        c.length = reader->lengthInSamples - jt.latency;
+        c.fileLength = reader->lengthInSamples;
+        track->clips.push_back (std::move (c));
         if (data.sampleRate <= 0.0)
             data.sampleRate = journal.sampleRate;
         ++recoveredTakes;
     }
+
+    data.assignIds();
 
     // Keep the journal until the recovered clips are safely in the session file.
     if (recoveredTakes == 0 || data.save (file).wasOk())
@@ -151,6 +167,7 @@ TrackRuntime* SessionController::getRuntime (const juce::String& id) const
 
 juce::String SessionController::addTrack (const juce::String& name)
 {
+    pushUndo ("Add Track", {});
     TrackData t;
     t.id = juce::Uuid().toString();
     t.name = name.isNotEmpty() ? name : "Track " + juce::String (data.tracks.size() + 1);
@@ -160,16 +177,77 @@ juce::String SessionController::addTrack (const juce::String& name)
     return t.id;
 }
 
-void SessionController::removeTrack (const juce::String& id)
+juce::Result SessionController::addInstrumentTrack (const juce::PluginDescription& d, juce::String& newId)
 {
     if (isRecording())
+        return juce::Result::fail ("Stop recording first.");
+
+    InsertData i { d.name, d.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), {}, false, juce::Uuid().toString() };
+    juce::String error;
+    auto slot = instantiate (i, engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0, error);
+    if (slot == nullptr)
+        return juce::Result::fail (error);
+
+    pushUndo ("Add " + d.name, {});
+    captureState (i, slot);
+    TrackData t;
+    t.id = newId = juce::Uuid().toString();
+    t.name = d.name;
+    t.isInstrument = t.stereo = t.arm = true;
+    t.instrument = std::move (i);
+    data.tracks.push_back (std::move (t));
+    slot->getPlugin().setPlayHead (&engine.getPlayHead());
+    instruments[newId] = std::move (slot);
+    insertsChanged();
+    return juce::Result::ok();
+}
+
+juce::Result SessionController::setInstrument (const juce::String& id, const juce::PluginDescription& d)
+{
+    auto* t = findTrack (id);
+    if (t == nullptr || ! t->isInstrument || isRecording())
+        return juce::Result::fail ("Stop recording first.");
+
+    InsertData i { d.name, d.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), {}, false, juce::Uuid().toString() };
+    juce::String error;
+    auto slot = instantiate (i, engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0, error);
+    if (slot == nullptr)
+        return juce::Result::fail (error);
+
+    captureState (t->instrument, instruments[id]);
+    pushUndo ("Change Instrument", {});
+    retire (std::move (instruments[id]));
+    slot->getPlugin().setPlayHead (&engine.getPlayHead());
+    instruments[id] = std::move (slot);
+    t->instrument = std::move (i);
+    insertsChanged();
+    return juce::Result::ok();
+}
+
+std::shared_ptr<PluginSlot> SessionController::getInstrument (const juce::String& id) const
+{
+    const auto it = instruments.find (id);
+    return it != instruments.end() ? it->second : nullptr;
+}
+
+void SessionController::removeTrack (const juce::String& id)
+{
+    if (isRecording() || findTrack (id) == nullptr)
         return;
+
+    capturePluginStates();                 // so undo brings the plugins back as they were
+    pushUndo ("Remove Track", {});
 
     if (const auto it = plugins.find (id); it != plugins.end())
     {
         for (auto& p : it->second)
             retire (std::move (p));
         plugins.erase (it);
+    }
+    if (const auto it = instruments.find (id); it != instruments.end())
+    {
+        retire (std::move (it->second));
+        instruments.erase (it);
     }
 
     data.tracks.erase (std::remove_if (data.tracks.begin(), data.tracks.end(), [&] (auto& t) { return t.id == id; }),
@@ -178,33 +256,296 @@ void SessionController::removeTrack (const juce::String& id)
     changed();
 }
 
-void SessionController::editTrack (const juce::String& id, const std::function<void (TrackData&)>& edit)
+void SessionController::editTrack (const juce::String& id, const std::function<void (TrackData&)>& change, const juce::String& undoName)
 {
     if (auto* t = findTrack (id))
     {
-        edit (*t);
+        if (undoName.isNotEmpty())
+            pushUndo (undoName, undoName + id);
+        change (*t);
         applyParameters (*t);
         changed();
     }
 }
 
-void SessionController::removeClip (const juce::String& trackId, int index)
+//==============================================================================
+void SessionController::pushUndo (const juce::String& name, const juce::String& mergeKey)
 {
-    auto* t = findTrack (trackId);
-    if (t == nullptr || isRecording() || ! juce::isPositiveAndBelow (index, (int) t->clips.size()))
+    const auto now = juce::Time::getMillisecondCounter();
+    if (mergeKey.isNotEmpty() && ! undoSteps.empty() && redoSteps.empty() && undoSteps.back().mergeKey == mergeKey && now - undoSteps.back().time < 1000)
+    {
+        undoSteps.back().time = now;
+        return;
+    }
+
+    undoSteps.push_back ({ name, mergeKey, data, now });
+    if (undoSteps.size() > 200)
+        undoSteps.erase (undoSteps.begin());
+    redoSteps.clear();
+}
+
+bool SessionController::edit (const juce::String& name, const std::function<void (SessionData&)>& change, const juce::String& mergeKey)
+{
+    if (isRecording())
+        return false;
+
+    pushUndo (name, mergeKey);
+    change (data);
+    data.assignIds();
+    rebuildEngine();
+    relocateIfPlaying();
+    changed();
+    return true;
+}
+
+void SessionController::undo()
+{
+    if (undoSteps.empty() || isRecording())
+        return;
+    capturePluginStates();
+    auto step = std::move (undoSteps.back());
+    undoSteps.pop_back();
+    redoSteps.push_back ({ step.name, {}, data, 0 });
+    restore (std::move (step.before));
+}
+
+void SessionController::redo()
+{
+    if (redoSteps.empty() || isRecording())
+        return;
+    capturePluginStates();
+    auto step = std::move (redoSteps.back());
+    redoSteps.pop_back();
+    undoSteps.push_back ({ step.name, {}, data, 0 });
+    restore (std::move (step.before));
+}
+
+void SessionController::restore (SessionData target)
+{
+    // Plugins that are still here keep running with their current settings; others are loaded again.
+    std::map<juce::String, std::pair<std::shared_ptr<PluginSlot>, juce::String>> alive;
+    for (auto& t : data.tracks)
+    {
+        for (size_t i = 0; i < t.inserts.size(); ++i)
+            if (auto slot = getSlot (t.id, (int) i))
+                alive[t.inserts[i].id] = { std::move (slot), t.inserts[i].state };
+        if (auto slot = getInstrument (t.id))
+            alive[t.instrument.id] = { std::move (slot), t.instrument.state };
+    }
+
+    const auto rate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    const auto bring = [&] (InsertData& i) -> std::shared_ptr<PluginSlot>
+    {
+        if (const auto it = alive.find (i.id); it != alive.end())
+        {
+            auto slot = std::move (it->second.first);
+            i.state = it->second.second;
+            slot->bypassed.store (i.bypassed);
+            alive.erase (it);
+            return slot;
+        }
+        juce::String error;
+        auto slot = instantiate (i, rate, error);
+        if (slot != nullptr)
+            slot->getPlugin().setPlayHead (&engine.getPlayHead());
+        return slot;
+    };
+
+    std::map<juce::String, Slots> nextPlugins;
+    std::map<juce::String, std::shared_ptr<PluginSlot>> nextInstruments;
+    for (auto& t : target.tracks)
+    {
+        // How tracks are being listened to isn't part of history.
+        if (const auto* now = findTrack (t.id))
+        {
+            t.arm = now->arm;
+            t.monitor = now->monitor;
+            t.mute = now->mute;
+            t.solo = now->solo;
+        }
+        for (auto& i : t.inserts)
+            nextPlugins[t.id].push_back (bring (i));
+        if (t.isInstrument)
+            nextInstruments[t.id] = bring (t.instrument);
+    }
+
+    for (auto& [id, left] : alive)
+        retire (std::move (left.first));
+    plugins = std::move (nextPlugins);
+    instruments = std::move (nextInstruments);
+
+    target.metronome = data.metronome;
+    target.countInBars = data.countInBars;
+    target.snap = data.snap;
+    target.loopOn = data.loopOn;
+    data = std::move (target);
+    rebuildEngine();
+    relocateIfPlaying();
+    changed();
+}
+
+void SessionController::relocateIfPlaying()
+{
+    if (engine.getState() == AudioEngine::State::playing && ! isRecording())
+        engine.play (engine.getPosition());        // drop what was already buffered
+}
+
+TimeGrid SessionController::getGrid() const
+{
+    const double rate = data.sampleRate > 0.0 ? data.sampleRate : engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    return { data.tempo, rate, data.snap };
+}
+
+void SessionController::setPreviewTrack (const juce::String& id)
+{
+    previewTrack = id;
+    for (auto& t : data.tracks)
+        applyParameters (t);
+}
+
+void SessionController::setMetronome (bool on)
+{
+    data.metronome = on;
+    engine.metronome.store (on);
+    changed();
+}
+
+void SessionController::setCountIn (int bars) { data.countInBars = bars; changed(); }
+void SessionController::setSnap (double d)    { data.snap = d; changed(); }
+
+void SessionController::setLoop (bool on, Loop l)
+{
+    data.loopOn = on && l.isActive();
+    data.loop = l;
+    engine.setLoop (data.loopOn ? l : Loop());
+    relocateIfPlaying();
+    changed();
+}
+
+void SessionController::addImportedAudio (const std::vector<ImportedAudio>& files, const juce::String& trackId, juce::int64 position)
+{
+    if (files.empty() || isRecording())
         return;
 
-    t->clips.erase (t->clips.begin() + index);     // the audio file itself is kept
-    rebuildEngine();
+    if (! data.hasAudio() && data.sampleRate <= 0.0)
+        data.sampleRate = getGrid().rate;
 
-    if (engine.getState() == AudioEngine::State::playing)
-        engine.play (engine.getPosition());        // drop audio that was already buffered
+    edit ("Import Audio", [&] (SessionData& d)
+    {
+        auto at = position;
+        for (auto& f : files)
+        {
+            TrackData* track = nullptr;
+            for (auto& t : d.tracks)
+                if (t.id == trackId && ! t.isInstrument)
+                    track = &t;
 
+            const auto name = juce::File::createFileWithoutCheckingPath (f.file).getFileNameWithoutExtension();
+            if (track == nullptr)
+            {
+                TrackData t;
+                t.id = juce::Uuid().toString();
+                t.name = name;
+                t.stereo = f.channels > 1;
+                d.tracks.push_back (std::move (t));
+                track = &d.tracks.back();
+                at = position;
+            }
+            ClipData c;
+            c.file = f.file;
+            c.start = at;
+            c.length = c.fileLength = f.length;
+            at += f.length;                       // several files on one track follow each other
+            track->clips.push_back (std::move (c));
+        }
+    });
+}
+
+juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64 position)
+{
+    juce::FileInputStream stream (f);
+    juce::MidiFile midi;
+    if (! stream.openedOk() || ! midi.readFrom (stream) || midi.getTimeFormat() <= 0)
+        return juce::Result::fail (f.getFileName() + " isn't a MIDI file 581 can read.");
+
+    const double ticks = midi.getTimeFormat();
+    const auto synth = getBuiltInInstruments();
+    int added = 0;
+
+    for (int t = 0; t < midi.getNumTracks(); ++t)
+    {
+        juce::MidiMessageSequence sequence (*midi.getTrack (t));
+        sequence.updateMatchedPairs();
+        ClipData clip;
+        double end = 0.0;
+        bool drums = false;
+        juce::String name;
+        for (auto* e : sequence)
+        {
+            const auto& m = e->message;
+            if (m.isTrackNameEvent())
+                name = m.getTextFromTextMetaEvent().trim();
+            if (! m.isNoteOn())
+                continue;
+            drums = drums || m.getChannel() == 10;
+            const double start = m.getTimeStamp() / ticks;
+            const double length = e->noteOffObject != nullptr ? (e->noteOffObject->message.getTimeStamp() - m.getTimeStamp()) / ticks : 0.25;
+            clip.notes.push_back ({ start, juce::jmax (0.02, length), m.getNoteNumber(), (int) m.getVelocity() });
+            end = juce::jmax (end, start + length);
+        }
+        if (clip.notes.empty())
+            continue;
+
+        juce::String id;
+        if (auto r = addInstrumentTrack (synth[drums ? 2 : 0], id); r.failed())
+            return r;
+
+        const auto grid = getGrid();
+        const double bar = data.tempo.beats * 4.0 / data.tempo.unit;
+        clip.start = position;
+        clip.name = name.isNotEmpty() ? name : f.getFileNameWithoutExtension();
+        clip.length = (juce::int64) std::llround (std::ceil (end / bar - 1.0e-6) * bar * data.tempo.samplesPerQuarter (grid.rate));
+        if (data.sampleRate <= 0.0)
+            data.sampleRate = grid.rate;
+        undoSteps.back().name = "Import MIDI";
+        auto* track = findTrack (id);
+        track->name = clip.name;
+        track->arm = false;
+        track->clips.push_back (std::move (clip));
+        data.assignIds();
+        rebuildEngine();
+        ++added;
+    }
     changed();
+    return added > 0 ? juce::Result::ok() : juce::Result::fail (f.getFileName() + " has no notes in it.");
+}
+
+juce::Result SessionController::exportMidiFile (const ClipData& c, Tempo tempo, const juce::File& f)
+{
+    juce::MidiMessageSequence s;
+    s.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / tempo.bpm)));
+    s.addEvent (juce::MidiMessage::timeSignatureMetaEvent (tempo.beats, tempo.unit));
+    for (auto& n : c.notes)
+    {
+        s.addEvent (juce::MidiMessage::noteOn (1, n.key, (juce::uint8) n.velocity).withTimeStamp (n.start * 960.0));
+        s.addEvent (juce::MidiMessage::noteOff (1, n.key).withTimeStamp ((n.start + n.length) * 960.0));
+    }
+    s.updateMatchedPairs();
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (960);
+    file.addTrack (s);
+    juce::TemporaryFile temp (f);
+    {
+        juce::FileOutputStream out (temp.getFile());
+        if (! out.openedOk() || ! file.writeTo (out))
+            return juce::Result::fail ("Can't write " + f.getFullPathName());
+    }
+    return temp.overwriteTargetFileWithTemporary() ? juce::Result::ok() : juce::Result::fail ("Can't write " + f.getFullPathName());
 }
 
 void SessionController::setMasterDb (float db)
 {
+    pushUndo ("Master Level", "master");
     data.masterDb = db;
     engine.masterGain.store (juce::Decibels::decibelsToGain (db, -80.0f));
     changed();
@@ -237,24 +578,36 @@ void SessionController::applyParameters (const TrackData& t)
         r->pan.store (t.pan);
         r->mute.store (t.mute);
         r->solo.store (t.solo);
-        r->monitor.store (t.monitor);
+        r->monitor.store (t.monitor && ! t.isInstrument);
+        r->playsKeys.store (t.isInstrument && (t.arm || t.monitor || t.id == previewTrack));
         r->stereo.store (t.stereo);
         r->inputChannel.store (t.inputChannel);
     }
 }
 
-ClipSources SessionController::openClips (const TrackData& t, bool reportMissing)
+std::shared_ptr<juce::AudioFormatReader> SessionController::openReader (const juce::String& name)
+{
+    auto& r = readers[name];
+    if (r == nullptr)
+        r.reset (formats.createReaderFor (getAudioFolder().getChildFile (name)));
+    return r;
+}
+
+ClipSources SessionController::openClips (const TrackData& t, bool forPlayback)
 {
     ClipSources sources;
 
     for (auto& c : t.clips)
     {
-        const auto f = getAudioFolder().getChildFile (c.file);
-        std::shared_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+        if (c.isMidi())
+            continue;
 
+        // An export runs beside playback, so it needs readers of its own.
+        std::shared_ptr<juce::AudioFormatReader> reader (forPlayback ? openReader (c.file)
+                                                                      : std::shared_ptr<juce::AudioFormatReader> (formats.createReaderFor (getAudioFolder().getChildFile (c.file))));
         if (reader != nullptr)
-            sources.push_back ({ reader, c.start, c.sourceOffset, c.length });
-        else if (reportMissing)
+            sources.push_back ({ reader, c.start, c.sourceOffset, c.length, juce::Decibels::decibelsToGain (c.gainDb, -100.0f), c.fadeIn, c.fadeOut, c.reversed });
+        else if (forPlayback)
             missingFiles.addIfNotAlreadyThere (c.file);
     }
 
@@ -289,7 +642,7 @@ void SessionController::rebuildEngine()
                 if (slot != nullptr)
                     chain->slots.push_back (slot);
         }
-        entries.push_back ({ runtime, getTake (t.id), chain });
+        entries.push_back ({ runtime, getTake (t.id), chain, getInstrument (t.id), t.isInstrument ? MidiSequence::build (t, data.tempo, runtimeRate) : nullptr });
     }
 
     runtimes.swap (next);
@@ -297,12 +650,20 @@ void SessionController::rebuildEngine()
     for (auto& t : data.tracks)
     {
         applyParameters (t);
+        for (auto& c : t.clips)                    // sessions from the first version don't record this
+            if (! c.isMidi() && c.fileLength <= 0)
+                if (const auto r = openReader (c.file))
+                    c.fileLength = r->lengthInSamples;
         runtimes[t.id]->playback.setClips (openClips (t, true));
     }
 
+    engine.setTempo (data.tempo);
+    engine.setLoop (data.loopOn ? data.loop : Loop());
+    engine.metronome.store (data.metronome);
+
     engine.masterGain.store (juce::Decibels::decibelsToGain (data.masterDb, -80.0f));
     engine.setRecordOffset (data.recordOffset);
-    engine.setTracks (std::move (entries));
+    engine.setTracks (std::move (entries), midiTake);
 }
 
 //==============================================================================
@@ -346,6 +707,28 @@ void SessionController::loadPlugins()
                 pluginProblems.add (error);
             plugins[t.id].push_back (std::move (slot));
         }
+
+    for (auto& t : data.tracks)
+        if (t.isInstrument)
+        {
+            juce::String error;
+            auto slot = instantiate (t.instrument, rate, error);
+            if (slot != nullptr)
+                slot->getPlugin().setPlayHead (&engine.getPlayHead());
+            else
+                pluginProblems.add (error);
+            instruments[t.id] = std::move (slot);
+        }
+}
+
+void SessionController::captureState (InsertData& i, const std::shared_ptr<PluginSlot>& slot)
+{
+    if (slot != nullptr)
+    {
+        juce::MemoryBlock state;
+        slot->getPlugin().getStateInformation (state);
+        i.state = juce::Base64::toBase64 (state.getData(), state.getSize());
+    }
 }
 
 void SessionController::capturePluginStates()
@@ -354,12 +737,9 @@ void SessionController::capturePluginStates()
     {
         const auto it = plugins.find (t.id);
         for (size_t i = 0; it != plugins.end() && i < t.inserts.size(); ++i)
-            if (auto& slot = it->second[i])
-            {
-                juce::MemoryBlock state;
-                slot->getPlugin().getStateInformation (state);
-                t.inserts[i].state = juce::Base64::toBase64 (state.getData(), state.getSize());
-            }
+            captureState (t.inserts[i], it->second[i]);
+        if (t.isInstrument)
+            captureState (t.instrument, getInstrument (t.id));
     }
 }
 
@@ -375,13 +755,15 @@ void SessionController::retireAllPlugins()
         for (auto& p : slots)
             retire (std::move (p));
     plugins.clear();
+    for (auto& [id, p] : instruments)
+        retire (std::move (p));
+    instruments.clear();
 }
 
 void SessionController::insertsChanged()
 {
     rebuildEngine();
-    if (engine.getState() == AudioEngine::State::playing)
-        engine.play (engine.getPosition());        // line the tracks up again for the new latency
+    relocateIfPlaying();                           // line the tracks up again for the new latency
     changed();
 }
 
@@ -399,12 +781,13 @@ juce::Result SessionController::addPlugin (const juce::String& id, const juce::P
     if ((int) t->inserts.size() >= maxInserts)
         return juce::Result::fail ("This track already has " + juce::String (maxInserts) + " plugins.");
 
-    InsertData i { d.name, d.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), {}, false };
+    InsertData i { d.name, d.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), {}, false, juce::Uuid().toString() };
     juce::String error;
     auto slot = instantiate (i, engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0, error);
     if (slot == nullptr)
         return juce::Result::fail (error);
 
+    pushUndo ("Add " + d.name, {});
     slot->getPlugin().setPlayHead (&engine.getPlayHead());
     t->inserts.push_back (std::move (i));
     plugins[id].push_back (std::move (slot));
@@ -419,6 +802,8 @@ void SessionController::removePlugin (const juce::String& id, int index)
         return;
 
     auto& slots = plugins[id];
+    captureState (t->inserts[(size_t) index], slots[(size_t) index]);
+    pushUndo ("Remove " + t->inserts[(size_t) index].name, {});
     retire (std::move (slots[(size_t) index]));
     slots.erase (slots.begin() + index);
     t->inserts.erase (t->inserts.begin() + index);
@@ -432,6 +817,7 @@ void SessionController::movePlugin (const juce::String& id, int from, int to)
         || ! juce::isPositiveAndBelow (to, (int) t->inserts.size()))
         return;
 
+    pushUndo ("Move Plugin", {});
     const auto move = [&] (auto& v)
     {
         auto item = std::move (v[(size_t) from]);
@@ -449,6 +835,7 @@ void SessionController::setPluginBypassed (const juce::String& id, int index, bo
     if (t == nullptr || ! juce::isPositiveAndBelow (index, (int) t->inserts.size()))
         return;
 
+    pushUndo ("Bypass", {});
     t->inserts[(size_t) index].bypassed = b;
     if (const auto slot = getSlot (id, index))
         slot->bypassed.store (b);
@@ -513,9 +900,11 @@ juce::Result SessionController::record (juce::int64 position)
         return juce::Result::fail (message);
     };
 
+    bool recordsMidi = false;
     for (auto& t : data.tracks)
     {
-        if (! t.arm)
+        recordsMidi = recordsMidi || (t.arm && t.isInstrument);
+        if (! t.arm || t.isInstrument)
             continue;
 
         auto base = juce::File::createLegalFileName (t.name).trim();
@@ -540,12 +929,18 @@ juce::Result SessionController::record (juce::int64 position)
         return abandon (r.getErrorMessage());
 
     takes = std::move (newTakes);
+    if (recordsMidi)
+        midiTake = std::make_shared<MidiTake>();
+    midiTakeStart = position;
     rebuildEngine();
 
-    if (! engine.play (position, true))
+    const int countIn = (int) std::llround (data.countInBars * data.tempo.samplesPerBar (data.sampleRate));
+    if (! engine.play (position, true, countIn))
     {
         for (auto& t : takes)
             t.take->finish();       // no callback is running, so this thread may do it
+        if (midiTake != nullptr)
+            midiTake->finish (position);
         return juce::Result::fail ("The audio device stopped.");
     }
 
@@ -575,24 +970,35 @@ bool SessionController::poll()
             if (p != nullptr)
             {
                 edited = p->takeEdited() || edited;
-                if (takes.empty())                       // never shift timing during a recording
+                if (! isRecording())                     // never shift timing during a recording
                     latencyChanged = p->refreshLatency() || latencyChanged;
             }
+
+    for (auto& [id, p] : instruments)
+        if (p != nullptr)
+        {
+            edited = p->takeEdited() || edited;
+            if (! isRecording())
+                latencyChanged = p->refreshLatency() || latencyChanged;
+        }
 
     if (latencyChanged)
         insertsChanged();
     else if (edited && ! dirty)
         changed();
 
-    if (takes.empty())
+    if (! isRecording())
         return latencyChanged;
 
     // A full disk can't be fixed by carrying on; stop and keep what was written.
     if (std::any_of (takes.begin(), takes.end(), [] (auto& t) { return t.take->hasWriteFailed(); }))
         engine.stop();
 
-    if (! std::all_of (takes.begin(), takes.end(), [] (auto& t) { return t.take->isClosed(); }))
+    if (! std::all_of (takes.begin(), takes.end(), [] (auto& t) { return t.take->isClosed(); })
+        || (midiTake != nullptr && ! midiTake->isClosed()))
         return false;
+
+    pushUndo ("Record", {});
 
     juce::int64 lost = 0;
     bool failed = false;
@@ -604,7 +1010,22 @@ bool SessionController::poll()
         const auto length = t.take->getFramesWritten() - t.latency;
 
         if (auto* track = findTrack (t.trackId); track != nullptr && length > 0)
-            track->clips.push_back ({ t.take->getFile().getFileName(), t.take->getStartPosition(), t.latency, length });
+        {
+            ClipData c;
+            c.file = t.take->getFile().getFileName();
+            c.start = t.take->getStartPosition();
+            c.sourceOffset = t.latency;
+            c.length = length;
+            c.fileLength = t.take->getFramesWritten();
+            // A take over older audio gets a 5 ms crossfade at each end instead of a click.
+            const auto edge = juce::jmin (length / 2, (juce::int64) (data.sampleRate * 0.005));
+            for (auto& old : track->clips)
+            {
+                if (old.start < c.start && old.getEnd() > c.start)        c.fadeIn = edge;
+                if (old.start < c.getEnd() && old.getEnd() > c.getEnd())  c.fadeOut = edge;
+            }
+            track->clips.push_back (std::move (c));
+        }
         else
             t.take->getFile().deleteFile();         // stopped before any audio arrived
     }
@@ -614,7 +1035,29 @@ bool SessionController::poll()
     else if (lost > 0)
         warning = "The disk couldn't keep up: " + juce::String (lost) + " samples were replaced with silence.";
 
+    if (midiTake != nullptr)
+    {
+        const auto notes = midiTake->toNotes (midiTakeStart, data.tempo.samplesPerQuarter (data.sampleRate));
+        if (! notes.empty())
+        {
+            const double bar = data.tempo.samplesPerBar (data.sampleRate);
+            for (auto& t : data.tracks)
+                if (t.isInstrument && t.arm)
+                {
+                    ClipData c;
+                    c.start = midiTakeStart;
+                    // End on a bar line, which is what you want to repeat or edit.
+                    c.length = (juce::int64) std::llround (std::ceil ((double) midiTake->getEnd() / bar) * bar) - midiTakeStart;
+                    c.name = t.name;
+                    c.notes = notes;
+                    t.clips.push_back (std::move (c));
+                }
+        }
+        midiTake.reset();
+    }
+
     takes.clear();
+    data.assignIds();
     rebuildEngine();
     capturePluginStates();
 
@@ -657,16 +1100,24 @@ SessionController::ExportJob SessionController::makeExportJob (const juce::File&
                     problem = error;
             }
 
-        tracks->push_back ({ openClips (t, false), juce::Decibels::decibelsToGain (t.gainDb, -80.0f), t.pan, t.stereo, std::move (chain) });
+        tracks->push_back ({ openClips (t, false), juce::Decibels::decibelsToGain (t.gainDb, -80.0f), t.pan, t.stereo, std::move (chain), nullptr, nullptr });
+        if (t.isInstrument && getInstrument (t.id) != nullptr)
+        {
+            juce::String error;
+            tracks->back().instrument = instantiate (t.instrument, data.sampleRate, error);
+            tracks->back().midi = MidiSequence::build (t, data.tempo, data.sampleRate);
+            if (tracks->back().instrument == nullptr)
+                problem = error;
+        }
     }
 
     if (problem.isNotEmpty())
         return [problem] (const std::function<bool (double)>&) { return juce::Result::fail ("The export needs a second copy of each plugin. " + problem); };
 
-    return [tracks, dest, bitDepth, length = data.getLength(), rate = data.sampleRate,
+    return [tracks, dest, bitDepth, length = data.getLength(), rate = data.sampleRate, tempo = data.tempo,
             master = juce::Decibels::decibelsToGain (data.masterDb, -80.0f)] (const std::function<bool (double)>& progress)
     {
-        return renderMixToWav (*tracks, master, length, rate, bitDepth, dest, progress);
+        return renderMixToWav (*tracks, tempo, master, length, rate, bitDepth, dest, progress);
     };
 }
 } // namespace sf

@@ -24,7 +24,7 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     name.setTooltip ("Double-click to rename. Right-click for colour and more.");
     name.setMinimumHorizontalScale (0.8f);
     name.addMouseListener (this, false);
-    name.onTextChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.name = name.getText(); }); };
+    name.onTextChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.name = name.getText(); }, "Rename"); };
 
     const auto toggle = [this] (juce::TextButton& b, juce::Colour on, const char* tip, bool TrackData::* member)
     {
@@ -59,7 +59,7 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     gain.setTooltip ("Track level. Double-click for 0 dB; hold Ctrl/Cmd for fine control.");
     gain.onValueChange = [this]
     {
-        session.editTrack (id, [this] (TrackData& t) { t.gainDb = gain.getValue() <= -60.0 ? -100.0f : (float) gain.getValue(); });
+        session.editTrack (id, [this] (TrackData& t) { t.gainDb = gain.getValue() <= -60.0 ? -100.0f : (float) gain.getValue(); }, "Level");
     };
 
     pan.setRange (-1.0, 1.0, 0.01);
@@ -74,10 +74,15 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
         return percent == 0 ? juce::String ("Centre") : juce::String (percent) + (p < 0 ? "% left" : "% right");
     };
     pan.setTooltip ("Pan. Double-click to centre.");
-    pan.onValueChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.pan = (float) pan.getValue(); }); };
+    pan.onValueChange = [this] { session.editTrack (id, [this] (TrackData& t) { t.pan = (float) pan.getValue(); }, "Pan"); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &name, &input, &gain, &meter })
         addAndMakeVisible (c);
+    instrument.setWantsKeyboardFocus (false);
+    instrument.setColour (juce::TextButton::buttonColourId, colours::field);
+    instrument.setTooltip ("Open the instrument");
+    instrument.onClick = [this] { pluginUi.openInstrument (id); };
+    addChildComponent (instrument);
     addChildComponent (pan);        // shown by the console only
 }
 
@@ -110,6 +115,12 @@ void TrackControls::refresh (const juce::StringArray& inputs, bool recording)
 
     input.setSelectedId (t->stereo ? 1000 + t->inputChannel : t->inputChannel + 1, quiet);
     input.setTextWhenNothingSelected (inputs.isEmpty() ? "No input" : "Choose input");
+    input.setVisible (! t->isInstrument);
+    instrument.setVisible (t->isInstrument);
+    instrument.setBounds (input.getBounds());
+    instrument.setButtonText (t->instrument.name);
+    instrument.setColour (juce::TextButton::textColourOffId, t->isInstrument && session.getInstrument (id) == nullptr ? colours::record : colours::text);
+    monitor.setTooltip (t->isInstrument ? "Play live from the keyboard" : "Input monitoring. Use headphones to avoid feedback.");
     arm.setToggleState (t->arm, quiet);
     monitor.setToggleState (t->monitor, quiet);
     mute.setToggleState (t->mute, quiet);
@@ -131,7 +142,7 @@ TrackControls::~TrackControls()
 
 void TrackControls::setColourTo (juce::Colour c)
 {
-    session.editTrack (id, [c] (TrackData& t) { t.colour = c.withAlpha (1.0f).getARGB(); });
+    session.editTrack (id, [c] (TrackData& t) { t.colour = c.withAlpha (1.0f).getARGB(); }, "Track Colour");
 }
 
 void TrackControls::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -182,6 +193,8 @@ void TrackControls::showMenu()
     shades.addSeparator();
     shades.addItem ("Custom...", [this] { chooseCustomColour(); });
     m.addSubMenu ("Colour", shades);
+    if (const auto* t = session.getTrack (id); t != nullptr && t->isInstrument)
+        m.addItem ("Change instrument...", [this] { pluginUi.showInstrumentPicker (id, name); });
     m.addSeparator();
     // Removing the track deletes this component, so run it after the menu has unwound.
     m.addItem ("Remove track (audio files are kept)", [&s = session, trackId = id]

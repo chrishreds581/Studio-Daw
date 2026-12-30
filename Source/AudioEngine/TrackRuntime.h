@@ -1,6 +1,7 @@
 #pragma once
 #include "PlaybackStream.h"
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <bitset>
 
 namespace sf
 {
@@ -43,6 +44,7 @@ struct TrackRuntime
     // Written by the message thread, read by the audio thread
     std::atomic<float> gain { 1.0f }, pan { 0.0f };
     std::atomic<bool>  mute { false }, solo { false }, monitor { false }, stereo { false };
+    std::atomic<bool>  playsKeys { false };  // instrument track that should sound live MIDI
     std::atomic<int>   inputChannel { 0 };   // physical device channel; stereo uses this and the next
 
     PlaybackStream playback;
@@ -51,5 +53,7 @@ struct TrackRuntime
     // Audio thread only
     juce::SmoothedValue<float> gainL, gainR;
     bool smoothersReady = false;
+    std::bitset<128> sounding, live;         // notes started by clips and by hand
+    juce::uint32 midiGeneration = 0;
 };
 } // namespace sf

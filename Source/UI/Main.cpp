@@ -57,7 +57,7 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (content, true);
             setResizable (true, true);
-            setResizeLimits (980, 600, 10000, 10000);
+            setResizeLimits (1160, 640, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
             content->grabKeyboardFocus();

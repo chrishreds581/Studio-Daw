@@ -6,7 +6,7 @@
 
 namespace sf
 {
-/** One loaded effect. Always presents stereo in and out, whatever the plugin's own layout.
+/** One loaded effect or instrument. Always presents stereo in and out, whatever the plugin's own layout.
 
     Created, prepared, edited and destroyed on the message thread; process() runs on one audio thread.
 */
@@ -15,8 +15,8 @@ class PluginSlot final : private juce::AudioProcessorListener
 public:
     static constexpr int maxBlock = 1024;
 
-    /** Returns null and fills `error` if the plugin can't work as an audio effect. */
-    static std::shared_ptr<PluginSlot> create (std::unique_ptr<juce::AudioPluginInstance>, double sampleRate, juce::String& error);
+    /** Returns null and fills `error` if the plugin can't work in the wanted role. */
+    static std::shared_ptr<PluginSlot> create (std::unique_ptr<juce::AudioPluginInstance>, double sampleRate, bool asInstrument, juce::String& error);
     ~PluginSlot() override;
 
     /** Must not run while process() might. */
@@ -24,7 +24,7 @@ public:
     double getPreparedRate() const noexcept { return preparedRate; }
 
     /** Real-time safe apart from whatever the plugin itself does. n <= maxBlock. */
-    void process (float* left, float* right, int n) noexcept;
+    void process (float* left, float* right, int n, const juce::MidiBuffer* events = nullptr) noexcept;
 
     /** Bypassing fades to the input, delayed by the plugin's latency so timing doesn't jump. */
     std::atomic<bool> bypassed { false };

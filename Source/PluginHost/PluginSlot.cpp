@@ -4,16 +4,22 @@ namespace sf
 {
 PluginSlot::PluginSlot (std::unique_ptr<juce::AudioPluginInstance> p) : plugin (std::move (p)) {}
 
-std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPluginInstance> instance, double rate, juce::String& error)
+std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPluginInstance> instance, double rate, bool asInstrument, juce::String& error)
 {
     using Set = juce::AudioChannelSet;
 
     if (instance == nullptr)
         return {};
 
-    if (instance->getBusCount (true) == 0 || instance->getBusCount (false) == 0)
+    if (instance->getBusCount (false) == 0)
     {
-        error = instance->getName() + " is an instrument, not an effect. Instruments need MIDI, which isn't built yet.";
+        error = instance->getName() + " has no audio output.";
+        return {};
+    }
+
+    if (! asInstrument && instance->getBusCount (true) == 0)
+    {
+        error = instance->getName() + " is an instrument, not an effect. Add it with + Instrument instead.";
         return {};
     }
 
@@ -21,6 +27,9 @@ std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPlugi
     bool accepted = false;
     for (auto [in, out] : { std::pair (Set::stereo(), Set::stereo()), std::pair (Set::mono(), Set::stereo()), std::pair (Set::mono(), Set::mono()) })
     {
+        if (asInstrument)
+            in = Set::disabled();
+
         auto layout = instance->getBusesLayout();
         for (int i = 0; i < layout.inputBuses.size(); ++i)
             layout.inputBuses.getReference (i) = i == 0 ? in : Set::disabled();
@@ -35,7 +44,7 @@ std::shared_ptr<PluginSlot> PluginSlot::create (std::unique_ptr<juce::AudioPlugi
     if (! accepted)
     {
         const int in = instance->getMainBusNumInputChannels(), out = instance->getMainBusNumOutputChannels();
-        accepted = in >= 1 && in <= 2 && out >= 1 && out <= 2;
+        accepted = (asInstrument || (in >= 1 && in <= 2)) && out >= 1 && out <= 2;
     }
 
     if (! accepted)
@@ -71,7 +80,7 @@ void PluginSlot::prepare (double rate)
     plugin->prepareToPlay (rate, maxBlock);
 
     work.setSize (juce::jmax (2, plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels()), maxBlock);
-    midi.ensureSize (2048);
+    midi.ensureSize (16384);
     for (auto& d : dry)
         d.assign ((size_t) juce::nextPowerOfTwo ((int) rate + maxBlock), 0.0f);      // up to a second of latency
     dryWrite = 0;
@@ -86,7 +95,7 @@ bool PluginSlot::refreshLatency()
     return latency.exchange (now) != now;
 }
 
-void PluginSlot::process (float* left, float* right, int n) noexcept
+void PluginSlot::process (float* left, float* right, int n, const juce::MidiBuffer* events) noexcept
 {
     const auto mask = dry[0].size() - 1;
     for (int i = 0; i < n; ++i)
@@ -99,7 +108,11 @@ void PluginSlot::process (float* left, float* right, int n) noexcept
     juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), work.getNumChannels(), n);
     view.clear();
 
-    if (ins == 1)
+    if (ins == 0)
+    {
+        // an instrument: nothing to feed it
+    }
+    else if (ins == 1)
     {
         view.addFrom (0, 0, left, n, 0.5f);
         view.addFrom (0, 0, right, n, 0.5f);
@@ -117,6 +130,8 @@ void PluginSlot::process (float* left, float* right, int n) noexcept
         if (lock.isLocked() && ! plugin->isSuspended())
         {
             midi.clear();
+            if (events != nullptr)
+                midi.addEvents (*events, 0, n, 0);
             plugin->processBlock (view, midi);
             ran = true;
         }

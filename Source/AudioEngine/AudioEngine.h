@@ -2,6 +2,7 @@
 #include "TrackRuntime.h"
 #include "../AudioRecording/RecordingTake.h"
 #include "../PluginHost/PluginSlot.h"
+#include "../MIDI/MidiEngine.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 
@@ -30,6 +31,13 @@ public:
         std::shared_ptr<TrackRuntime>  track;
         std::shared_ptr<RecordingTake> take;     // null unless this track is recording
         std::shared_ptr<const InsertChain> inserts;   // may be null
+        std::shared_ptr<PluginSlot> instrument;       // instrument tracks only, with their notes
+        std::shared_ptr<const MidiSequence> midi;
+
+        int getLatency() const noexcept
+        {
+            return (instrument != nullptr ? instrument->getLatency() : 0) + (inserts != nullptr ? inserts->getLatency() : 0);
+        }
     };
 
     enum class State { stopped, preroll, playing, tail };
@@ -38,11 +46,19 @@ public:
     ~AudioEngine() override;
 
     // Message thread ---------------------------------------------------------
-    void setTracks (std::vector<PlanEntry>);
+    void setTracks (std::vector<PlanEntry>, std::shared_ptr<MidiTake> = nullptr);
+    MidiInputQueue& getMidiInput() noexcept        { return midiInput; }
 
     /** Starts (or relocates) playback. Audio begins once every track has buffered audio.
-        With `record`, takes in the current plan capture from `position`. False if no device is running. */
-    bool play (juce::int64 position, bool record = false);
+        With `record`, takes in the current plan capture from `position`, after `countIn` frames of clicks.
+        False if no device is running. */
+    bool play (juce::int64 position, bool record = false, int countIn = 0);
+    /** Used from the next play(). Recording never loops. */
+    void setLoop (Loop l) noexcept                  { loop = l; }
+    void setTempo (Tempo) noexcept;
+    std::atomic<bool> metronome { false };
+    std::atomic<float> clickGain { 0.5f };
+    bool isCountingIn() const noexcept             { return countingIn.load(); }
     /** Recording takes keep capturing for the round-trip latency so the end of a performance isn't lost. */
     void stop();
     /** Moves the stopped playhead. */
@@ -76,14 +92,15 @@ public:
     void audioDeviceStopped() override;
 
 private:
-    struct RenderPlan { std::vector<PlanEntry> entries; };
+    struct RenderPlan { std::vector<PlanEntry> entries; std::shared_ptr<MidiTake> midiTake; };
 
     struct Command
     {
         enum class Type { play, record, stop, locate } type = Type::stop;
         juce::int64 position = 0;
         juce::uint32 generation = 0;
-        int leadIn = 0;
+        int leadIn = 0, countIn = 0;
+        Loop loop;
     };
 
     struct PlayHead final : juce::AudioPlayHead
@@ -98,6 +115,9 @@ private:
     void handleCommands (int numCommands) noexcept;
     void swapPlan() noexcept;
     void processSlice (const float* const* in, int numIn, float* const* out, int numOut, int offset, int n) noexcept;
+    void addClicks (int n) noexcept;
+    void collectLiveMidi (int n) noexcept;
+    void playInstrument (PlanEntry&, juce::int64 readPos, bool playing, int n) noexcept;
     void finishTakes() noexcept;
     void enterStopped() noexcept;
 
@@ -115,11 +135,14 @@ private:
     juce::int64 playPos = 0, startPos = 0, capturePos = 0, pendingLocate = -1;
     juce::uint32 generation = 0;
     bool capturing = false, stopping = false;
-    int tailRemaining = 0;
+    int tailRemaining = 0, countInLength = 0;
+    Loop activeLoop;
     Command pendingStart;
     bool hasPendingStart = false;
     std::array<int, maxInputs> inputMap {};      // physical channel -> packed callback index, or -1
     alignas (32) float trackL[maxSlice], trackR[maxSlice], mixL[maxSlice], mixR[maxSlice], silence[maxSlice] {};
+    juce::MidiBuffer liveMidi, trackMidi;
+    double callbackTime = 0.0;
     juce::SmoothedValue<float> masterSmoothed;
     PlayHead playHead;
 
@@ -129,11 +152,15 @@ private:
     std::atomic<juce::uint64> callbackCount { 0 };
     std::atomic<juce::uint32> adoptedGeneration { 0 };
     std::atomic<double> sampleRate { 0.0 };
-    std::atomic<int> deviceLatency { 0 }, recordOffset { 0 };
-    std::atomic<bool> deviceRunning { false };
+    MidiInputQueue midiInput;
+    std::atomic<int> deviceLatency { 0 }, outputLatency { 0 }, recordOffset { 0 };
+    std::atomic<bool> deviceRunning { false }, countingIn { false };
+    std::atomic<double> bpm { 120.0 };
+    std::atomic<int> beatsPerBar { 4 }, beatUnit { 4 };
 
     juce::uint32 lastGeneration = 0;             // message thread only
     int leadIn = 0;                              // message thread only
+    Loop loop;                                   // message thread only
     std::unique_ptr<DiskThread> disk;
 
     JUCE_DECLARE_NON_COPYABLE (AudioEngine)
