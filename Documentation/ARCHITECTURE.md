@@ -54,6 +54,18 @@ Clips on a track are layered: a later clip covers an earlier one, and a fade on 
 
 Playback counts an ever-increasing stream position, and `Loop::map` turns that into a place on the timeline. The disk thread reads ahead through the loop point, so there is no seek and no gap. The count-in is simply a longer lead-in during which only the click is heard.
 
+## Takes
+
+Recording round a loop writes one continuous file. `AudioEditing/Comping` divides it into passes and stores them as `TakeData` on the track. What you hear is still ordinary clips: choosing a part rebuilds the clips and their short crossfades, so playback, editing and export know nothing about takes.
+
+## Tempo changes
+
+`AudioEngine/TempoMap.h` turns bars into seconds and back. The document's list of changes builds one, and it travels with the `RenderPlan`, so the click, the ruler and the MIDI file all use the same sums. A session is written in format 3 only if it has tempo changes, so older versions refuse it instead of playing it wrongly.
+
+## Speed and pitch
+
+`AudioEditing/Stretch` writes a new file in the background and the clip points to it, remembering the original so that changes never pile up. Signalsmith Stretch does the stretching. Pitch is changed by stretching and then resampling, which keeps notes exactly in tune.
+
 ## MIDI and instruments
 
 An instrument track's notes become a sorted, immutable list of events that travels with the `RenderPlan`. The audio thread finds each block's events by binary search and places them on their exact sample. It tracks which notes are sounding, and releases them on stop, on a jump and at the loop point.
@@ -68,9 +80,11 @@ The built-in instruments are presented to the host exactly like installed plugin
 
 Solo works on connections, not channels: a path is open if it carries something soloed onward or leads to it. Soloing a track keeps its buses and effect returns; soloing a bus keeps what feeds it.
 
+A **sidechain** is one more connection in the graph, ending at a plugin's second input instead of a channel. It gets the same latency alignment as the rest, and stays open when solo or mute closes the others.
+
 **Automation** curves travel with the plan. Level, pan and VCA curves are followed in 32-sample pieces, and plugin settings once per block of up to 1024 samples. Each is read at the moment its audio will be heard, allowing for the latency still ahead of it. While a control is held, an atomic flag lets the hand override the curve. Moves are thinned and written into the document on release.
 
-**Effects** share `Mixer/EffectBase.h`. Equalisers use filters whose response is fitted to the analogue one, so they need no oversampling and add no latency. Stages that distort run at four or eight times the sample rate. The tuner takes its input straight from the audio callback through a lock-free queue and does its analysis on the message thread.
+**Effects** share `Mixer/EffectBase.h`. Equalisers use filters whose response is fitted to the analogue one, so they need no oversampling and add no latency. Stages that distort run at four or eight times the sample rate. The guitar amp and pedals (`Source/Guitar`) work the same way: the preamp stages run oversampled, and the tone stack is solved from its component values. The tuner takes its input straight from the audio callback through a lock-free queue and does its analysis on the message thread.
 
 **Mastering.** The audio thread copies the signal before and after the master's plugins into two lock-free queues; `MasterMonitor` does all measuring on the message thread. A reference song is held in memory as part of the `RenderPlan` and replaces the mix after the meters, so it can't affect a measurement or an export.
 

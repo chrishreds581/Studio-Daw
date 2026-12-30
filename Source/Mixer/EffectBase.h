@@ -183,4 +183,8 @@ std::unique_ptr<juce::AudioPluginInstance> createCompressor (const juce::PluginD
 std::unique_ptr<juce::AudioPluginInstance> createEqualiser (const juce::PluginDescription&);
 std::unique_ptr<juce::AudioPluginInstance> createMasteringEffect (const juce::PluginDescription&);
 std::unique_ptr<juce::AudioPluginInstance> createBassRig (const juce::PluginDescription&);
+std::unique_ptr<juce::AudioPluginInstance> createGuitarAmp (const juce::PluginDescription&);
+std::unique_ptr<juce::AudioPluginInstance> createGuitarEffect (const juce::PluginDescription&);
+/** Loads an impulse response into a "581 Cabinet". Message thread. */
+juce::Result loadCabinet (juce::AudioProcessor&, const juce::File&);
 } // namespace sf::effects

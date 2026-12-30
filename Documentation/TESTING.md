@@ -18,6 +18,11 @@
 | Real-time safety | No allocation in engine callbacks (Linux also checks `malloc`) |
 | Plugins | A real VST3 is found, loaded, saved, reopened and exported; one that crashes during scanning does no harm; tracks stay sample-exact with 1000 samples of plugin latency; recordings stay clean |
 | Editing | Every operation gives the right samples; crossfades, reversed clips and loops are checked sample by sample; undo and redo restore the document exactly |
+| Takes | Passes round a loop become takes at the right samples; hundreds of random choices of parts never leave a gap or a click |
+| Sidechain | The compressor hears the other track and nothing else does, lined up to the sample behind plugin latency; a real VST3 with a sidechain input is driven too |
+| Tempo changes | Bars, clicks, notes and MIDI files stay exact across changes of tempo and time signature |
+| Speed and pitch | Length is exact, pitch lands within a few cents, and notes keep their level |
+| Guitar gear | The tone stack matches the circuit; distortion that folds back is more than 80 dB down; every preset at a sensible level; impulse responses are applied exactly and come back with the session |
 | Click | On every beat; a one-bar count-in lasts exactly one bar |
 | Conversion | Sample-rate conversion errors and aliases are below -100 dB |
 | Instruments | Every built-in preset sounds, stops and reopens; notes start on the exact sample and in tune; nothing hangs; live playing is recorded in time |
@@ -38,7 +43,7 @@
 | Installers | On GitHub, the Windows installer is run, the app opened, updated in place and removed; the Mac DMG is mounted, the app copied, its signature and version checked, and opened |
 | Threads | 600 random operations against a live audio thread, also run under ThreadSanitizer and AddressSanitizer |
 
-Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering`, `Themes` or `Performance` runs one group. With `SF_SOAK_MINUTES=30`, the last also records two tracks for 30 simulated minutes over a playing song and compares every sample; that last passed on Linux on 2026-12-29.
+Set `SF_TEST_INSTALLED_PLUGINS=1` to also load, run and reopen every VST3 effect installed on the machine. This has passed on Linux with 21 effects from two makers (Dragonfly Reverb and ZamAudio). `SF_TEST_CATEGORY` set to `Engine`, `Recovery`, `Plugins`, `Editing`, `Instruments`, `Mixer`, `Mastering`, `Themes`, `Takes`, `Tempo`, `Stretch`, `Guitar` or `Performance` runs one group. With `SF_SOAK_MINUTES=30`, `Performance` also records two tracks for 30 simulated minutes over a playing song and compares every sample; that passed on Linux on 2026-12-29.
 
 ## What this can't show
 

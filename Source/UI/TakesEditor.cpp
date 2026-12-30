@@ -5,9 +5,9 @@ namespace sf
 using juce::int64;
 static constexpr auto everything = std::numeric_limits<int64>::max() / 4;
 
-TakesEditor::Lane::Lane (TakesEditor& o, const TakeData& take) : owner (o), id (take.id)
+TakesEditor::Lane::Lane (TakesEditor& o, const TakeData& data) : owner (o), id (data.id)
 {
-    name.setText (take.name, juce::dontSendNotification);
+    name.setText (data.name, juce::dontSendNotification);
     name.setFont (juce::FontOptions (13.0f, juce::Font::bold));
     name.setEditable (false, true);
     look::follow (name, juce::Label::textColourId, [] { return colours::text; });
@@ -18,10 +18,10 @@ TakesEditor::Lane::Lane (TakesEditor& o, const TakeData& take) : owner (o), id (
     remove.onClick = [this]
     {
         // This lane goes with it, so wait until the click is over.
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TakesEditor> (&owner), take = id]
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TakesEditor> (&owner), gone = id]
         {
             if (safe != nullptr)
-                safe->edit ("Forget Take", [take] (TrackData& t) { t.takes.erase (std::remove_if (t.takes.begin(), t.takes.end(), [&] (auto& k) { return k.id == take; }), t.takes.end()); });
+                safe->edit ("Forget Take", [gone] (TrackData& t) { t.takes.erase (std::remove_if (t.takes.begin(), t.takes.end(), [&] (auto& k) { return k.id == gone; }), t.takes.end()); });
         });
     };
     for (auto* b : { &use, &remove })

@@ -6,6 +6,7 @@
 | ASIO SDK headers (bundled with JUCE) | 2.3 | GPLv3 **or** Steinberg ASIO licence | ASIO on Windows |
 | VST3 SDK (bundled with JUCE) | 3.8 | MIT | Loading VST3 plugins |
 | [LAME](https://lame.sourceforge.io) | 3.99.5 | LGPL 2 or later | MP3 export |
+| [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) and [Linear](https://github.com/Signalsmith-Audio/linear) | 1.4.0 and 0.6.4 | MIT | Changing the speed of recordings |
 
 JUCE bundles further third-party code, listed in its `JUCE.spdx.json`.
 

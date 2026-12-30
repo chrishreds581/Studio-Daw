@@ -4,7 +4,7 @@
 
 A native recording studio for macOS and Windows, built for guitarists. C++17 and JUCE 9.
 
-**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has five themes, and a designer for your own. It has no time-stretching or guitar amp simulator yet; [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
+**Status: early.** It records, edits and mixes audio, runs VST3 effects and instruments, and has instruments of its own. It has guitar amps and pedals, take comping, and tempo changes that recordings can follow. [Documentation/MILESTONES.md](Documentation/MILESTONES.md) lists exactly what exists.
 
 ![The arrangement and console](Documentation/Images/arrangement.png)
 
@@ -20,10 +20,17 @@ A native recording studio for macOS and Windows, built for guitarists. C++17 and
 - Automation of level, pan, mute, sends and any plugin setting, drawn on the track or recorded from the faders
 - 581 Pro EQ: eight bands over a live spectrum, each stereo, left, right, mid or side, and able to move with the sound
 - 581 Tube EQ, and three compressors with their own character: FET (fast and aggressive), Opto (smooth) and Bus (glue)
+- 581 Guitar Amp: five channels from clean to djent, a modelled tone stack and power stage, five cabinets, a movable mic and a noise gate
+- 581 Drive Pedal (overdrive, clear drive, distortion, fuzz, boost), Modulation (chorus, flanger, phaser, tremolo, vibrato) and Wah
+- 581 Cabinet: loads your own impulse responses and keeps them in the session
 - 581 Bass Rig: clean, compressed lows under a driven top end, with gate, tone controls and cabinets
 - A tuner for guitar and bass, from 4 to 8 strings and down to drop A
 - Simple built-in EQ, compressor, gate, delay, reverb and limiter
 - Clip editing: move, trim, split, duplicate, fades, crossfades, clip gain and reverse, with undo for everything
+- Takes: record round a loop, then drag across the best parts of each pass
+- Speed and pitch for any recording, on their own or together, up to matching the song's tempo
+- Tempo and time signature changes anywhere in the song, which recordings can follow
+- Sidechains for the built-in compressors and gate, and for VST3 plugins that have a sidechain input
 - Tempo, time signature, snap, metronome, count-in and seamless looping
 - Import of WAV, AIFF, FLAC, MP3, Ogg and MIDI files, by dragging them in
 - Instrument tracks: your VST3 instruments, or the built-in synth, electric piano, drums and sampler
@@ -99,6 +106,23 @@ To automate a fader, press **W** on the channel, press play and move it. Press *
 Click **Look** and pick a theme. Change any colour or option and it becomes **My Theme**, which 581 remembers. **Save Theme As** makes a file you can share.
 
 ![Four of the themes](Documentation/Images/themes.png)
+
+## Guitar
+
+1. Plug straight into your interface and record a clean signal.
+2. Click **FX** on the track and choose **581 Guitar Amp**. Start from a preset, then set **Gain** and the tone controls.
+3. Add **581 Drive Pedal**, then right-click it in the console and choose **Move up** to put it before the amp. The **Tighten an amp** preset suits low tunings.
+
+To use your own cabinet, set the amp's **Cabinet** to **None**, add **581 Cabinet** after it and drop in an impulse response.
+
+![581 Guitar Amp](Documentation/Images/guitar.png)
+
+## Takes, speed and tempo
+
+- **Takes:** set a loop, arm the track and record. Each time round becomes a take. Click the take count on the track, then drag across the parts you want to hear.
+- **Speed and pitch:** right-click a clip and choose **Speed and pitch**.
+- **Tempo changes:** right-click the ruler where the change should happen.
+- **Sidechain:** right-click a compressor in the console, choose **Sidechain: listen to**, and pick a track such as the kick.
 
 ## Bass and tuning
 
