@@ -52,6 +52,36 @@ private:
     bool locked = false;
 };
 
+/** A thin edge to drag to make things bigger or smaller. Double-click goes back to the normal size. */
+class ResizeGrip final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit ResizeGrip (bool sideways) : horizontal (sideways)
+    {
+        setMouseCursor (sideways ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+    }
+    std::function<void()> started, reset;
+    std::function<void (int)> dragged;          // distance from where the drag began
+    void mouseDown (const juce::MouseEvent&) override { if (started) started(); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto moved = e.getScreenPosition() - e.getMouseDownScreenPosition();
+        if (dragged) dragged (horizontal ? moved.x : moved.y);
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (reset) reset(); }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void paint (juce::Graphics& g) override
+    {
+        if (! isMouseOverOrDragging()) return;
+        g.setColour (colours::accent.withAlpha (0.8f));
+        g.fillRect (horizontal ? getLocalBounds().withSizeKeepingCentre (2, getHeight()) : getLocalBounds().withSizeKeepingCentre (getWidth(), 2));
+    }
+
+private:
+    const bool horizontal;
+};
+
 /** One vertical strip in the console. */
 class ChannelStrip final : public TrackControls
 {
@@ -92,11 +122,19 @@ public:
     void followAutomation();
     void paint (juce::Graphics&) override;
     void resized() override;
-    void lookAndFeelChanged() override { resized(); repaint(); }
+    void lookAndFeelChanged() override;
+    /** Widths the user has dragged the strips to, for the docked console and the Mix page; 0 means the normal width. */
+    void setChosenWidths (int docked, int mix);
+    std::function<void (int docked, int mix)> widthsChanged;
+    static constexpr int narrowest = 80, widest = 260;
 
 private:
     static constexpr int masterWidth = 124;
     int getStripWidth() const;
+    void layStripsOut();
+    void chooseWidth (int);
+    int dockedWidth = 0, mixWidth = 0, themeWidth = 0, widthAtStart = 0;
+    std::vector<std::unique_ptr<ResizeGrip>> grips;
     bool large = false;
     PluginUi& pluginUi;
     SessionController& session;

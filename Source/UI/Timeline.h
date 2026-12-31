@@ -56,7 +56,9 @@ private:
 class TrackRow final : public TrackControls
 {
 public:
-    static constexpr int headerWidth = 288, height = 72;
+    static constexpr int headerWidth = 288, shortest = 72, tallest = 240;
+    /** Dragging the lower edge of any header changes the height of every track; double-click resets it. */
+    std::function<void (int)> heightChosen;
 
     TrackRow (PluginUi&, ArrangeEditor&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
 
@@ -87,6 +89,8 @@ private:
 
     ArrangeEditor& editor;
     bool editing = false;
+    bool onLowerEdge (const juce::MouseEvent& e) const { return e.eventComponent == this && e.x < headerWidth && e.y >= getHeight() - 7; }
+    int heightAtStart = 0, edgesAbove = 0;          // while the edge is being dragged
 
     const TimelineView& view;
     WaveformCache& waveforms;

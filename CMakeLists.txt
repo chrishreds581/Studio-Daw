@@ -60,7 +60,9 @@ FetchContent_MakeAvailable(NAMCORE EIGEN)
 file(GLOB SF_NAM_SOURCES "${namcore_SOURCE_DIR}/NAM/*.cpp" "${namcore_SOURCE_DIR}/NAM/wavenet/*.cpp")
 # An object library, because each kind of network registers itself and a static library would leave those out.
 add_library(sf_nam OBJECT ${SF_NAM_SOURCES} Source/Guitar/NamModel.cpp Source/Guitar/nam/a2_model.cpp)
-set_target_properties(sf_nam PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Hidden symbols keep each app's and plugin's copy of the engine to itself. macOS otherwise shares its list of
+# network types between a DAW and a plugin it loads, and the second to register is refused.
+set_target_properties(sf_nam PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_include_directories(sf_nam BEFORE PRIVATE Source/Guitar/nam)              # our json.hpp comes first
 target_include_directories(sf_nam SYSTEM PRIVATE "${namcore_SOURCE_DIR}" "${namcore_SOURCE_DIR}/NAM" "${eigen_SOURCE_DIR}")
 target_compile_definitions(sf_nam PRIVATE NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST EIGEN_MPL2_ONLY EIGEN_NO_DEBUG NOMINMAX _USE_MATH_DEFINES)

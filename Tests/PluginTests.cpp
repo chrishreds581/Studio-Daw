@@ -52,9 +52,11 @@ private:
     {
         beginTest ("Scanning finds a VST3, and survives one that crashes");
         {
+            logMessage ("  scan: starting");
             PluginHost host (settings());
             host.setExtraFolders ({ plugins.getFullPathName() });
             scanAndWait (host, false);
+            logMessage ("  scan: finished, checking the list");
             for (auto& d : host.getEffects())
                 if (d.name == "SFTestDelay")
                     delay = d;
@@ -64,6 +66,7 @@ private:
                 failed = failed || f.contains ("TestCrash");
             expect (failed);
             host.setFavourite (delay, true);
+            logMessage ("  scan: trying the failed one again");
             host.retryFailed();               // also saves the list
             while (host.isScanning()) juce::Thread::sleep (10);
             host.setFavourite (delay, true);

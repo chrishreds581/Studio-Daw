@@ -418,6 +418,7 @@ void TrackRow::resized()
     name.setBounds (top);
 
     r.removeFromTop (6);
+    r = r.removeFromTop (23);           // the controls keep their size on a tall track
     plugins.setBounds (r.removeFromLeft (30));
     r.removeFromLeft (2);
     automation.setBounds (r.removeFromLeft (24));
@@ -436,6 +437,13 @@ void TrackRow::resized()
 
 void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
+    heightAtStart = 0;
+    if (onLowerEdge (e) && ! e.mods.isPopupMenu())
+    {
+        heightAtStart = getHeight();
+        edgesAbove = getY() / juce::jmax (1, getHeight()) + 1;
+        return;
+    }
     if (e.eventComponent != this || e.x < headerWidth)
     {
         if (! handledByMenu (e) && e.x < 26 && id != "master")        // the coloured number tab
@@ -452,6 +460,12 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 
 void TrackRow::mouseDrag (const juce::MouseEvent& e)
 {
+    if (heightAtStart > 0)
+    {
+        if (heightChosen)
+            heightChosen (heightAtStart + (e.getScreenPosition().y - e.getMouseDownScreenPosition().y) / edgesAbove);
+        return;
+    }
     if (held >= 0)
         automationMouseDrag (e);
     else if (editing)
@@ -460,6 +474,8 @@ void TrackRow::mouseDrag (const juce::MouseEvent& e)
 
 void TrackRow::mouseUp (const juce::MouseEvent&)
 {
+    if (std::exchange (heightAtStart, 0) > 0)
+        return;
     if (std::exchange (editing, false))
         editor.mouseUp();
     if (std::exchange (held, -1) >= 0)
@@ -468,6 +484,8 @@ void TrackRow::mouseUp (const juce::MouseEvent&)
 
 void TrackRow::mouseMove (const juce::MouseEvent& e)
 {
+    if (onLowerEdge (e))
+        return setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     if (e.eventComponent == this && e.x >= headerWidth && shownLane().isNotEmpty())
         return setMouseCursor (pointAt (inLane (e)) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
     setMouseCursor (e.eventComponent == this && e.x >= headerWidth ? ArrangeEditor::cursorFor (editor.hitTest (number - 1, inLane (e), (float) getHeight()).zone)
@@ -476,6 +494,8 @@ void TrackRow::mouseMove (const juce::MouseEvent& e)
 
 void TrackRow::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (onLowerEdge (e) && heightChosen)
+        return heightChosen (shortest);
     if (e.eventComponent == this && e.x >= headerWidth && shownLane().isEmpty())
         editor.doubleClick (number - 1, inLane (e), (float) getHeight());
 }

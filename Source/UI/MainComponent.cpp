@@ -139,6 +139,28 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
         settings.setValue ("showConsole", consoleButton.getToggleState());
         resized();
     });
+    trackHeight = juce::jlimit (TrackRow::shortest, TrackRow::tallest, settings.getIntValue ("trackHeight", TrackRow::shortest));
+    consoleHeight = juce::jlimit (200, 2000, settings.getIntValue ("consoleHeight", normalConsoleHeight));
+    console.setChosenWidths (settings.getIntValue ("stripWidthDocked", 0), settings.getIntValue ("stripWidthMix", 0));
+    console.widthsChanged = [this] (int docked, int mix)
+    {
+        settings.setValue ("stripWidthDocked", docked);
+        settings.setValue ("stripWidthMix", mix);
+    };
+    consoleGrip.setTooltip ("Drag to make the console taller or shorter. Double-click for the normal height.");
+    consoleGrip.started = [this] { consoleHeightAtStart = console.getHeight() + 3; };
+    consoleGrip.dragged = [this] (int distance)
+    {
+        consoleHeight = juce::jlimit (200, juce::jmax (200, getHeight() - 270), consoleHeightAtStart - distance);
+        settings.setValue ("consoleHeight", consoleHeight);
+        resized();
+    };
+    consoleGrip.reset = [this]
+    {
+        consoleHeight = normalConsoleHeight;
+        settings.setValue ("consoleHeight", consoleHeight);
+        resized();
+    };
     consoleButton.setClickingTogglesState (true);
     consoleButton.setToggleState (settings.getBoolValue ("showConsole", true), juce::dontSendNotification);
     button (arrangeTab, "Tracks and clips (F2)", [this] { setPage (Page::arrange); });
@@ -259,7 +281,7 @@ MainComponent::MainComponent (juce::PropertiesFile& p) : settings (p), pluginHos
     waveforms.onUpdate = [this] { rowHolder.repaint(); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*> { &clock, &titleLabel, &deviceLabel, &statsLabel,
-                                                                         &masterMeter, &ruler, &viewport, &scroll, &emptyLabel, &console })
+                                                                         &masterMeter, &ruler, &viewport, &scroll, &emptyLabel, &console, &consoleGrip })
         addAndMakeVisible (c);
 
     pluginUi.onProblem = [this] (const juce::Result& r) { report (r); };
@@ -811,7 +833,7 @@ void MainComponent::filesDropped (const juce::StringArray& names, int x, int y)
     {
         const auto grid = session.getGrid();
         position = grid.snap ((juce::int64) (juce::jmax (0.0, view.toSeconds ((float) (inRows.x - TrackRow::headerWidth))) * grid.rate));
-        if (const int row = inRows.y / TrackRow::height; juce::isPositiveAndBelow (row, (int) rows.size()))
+        if (const int row = inRows.y / trackHeight; juce::isPositiveAndBelow (row, (int) rows.size()))
             track = rows[(size_t) row]->getTrackId();
     }
     importFiles (files, track, position);
@@ -1114,6 +1136,7 @@ void MainComponent::rebuildRows()
     for (auto& t : channels)
     {
         auto row = std::make_unique<TrackRow> (pluginUi, editor, t.id, (int) rows.size(), view, waveforms);
+        row->heightChosen = [this] (int height) { setTrackHeight (height); };
         rowHolder.addAndMakeVisible (*row);
         rows.push_back (std::move (row));
     }
@@ -1236,6 +1259,13 @@ void MainComponent::paint (juce::Graphics& g)
     look::drawWell (g, clock.getBounds().toFloat().expanded (2.0f), colours::field, 4.0f);
 }
 
+void MainComponent::setTrackHeight (int height)
+{
+    trackHeight = juce::jlimit (TrackRow::shortest, TrackRow::tallest, height);
+    settings.setValue ("trackHeight", trackHeight);
+    resized();
+}
+
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
@@ -1324,6 +1354,8 @@ void MainComponent::resized()
 
     emptyLabel.setVisible (rows.empty() && page == Page::arrange);
 
+    consoleGrip.setVisible (false);
+
     if (page != Page::arrange)
     {
         pianoRoll.setVisible (false);
@@ -1345,7 +1377,12 @@ void MainComponent::resized()
         takesEditor.setBounds (r.removeFromBottom (juce::jmin (consoleHeight + 40, takesEditor.getWantedHeight(), r.getHeight() - 170)).withTrimmedTop (3));
     }
     else if (console.isVisible())
+    {
         console.setBounds (r.removeFromBottom (juce::jmin (consoleHeight, r.getHeight() - 170)).withTrimmedTop (3));
+        consoleGrip.setVisible (true);
+        consoleGrip.setBounds (console.getX(), console.getY() - 4, console.getWidth(), 8);
+        consoleGrip.toFront (false);
+    }
 
     // Arrangement
     auto strip = r.removeFromTop (28);
@@ -1363,9 +1400,9 @@ void MainComponent::resized()
     ruler.setBounds (strip.withWidth (viewport.getMaximumVisibleWidth() - TrackRow::headerWidth));
     emptyLabel.setBounds (r);
 
-    rowHolder.setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, (int) rows.size() * TrackRow::height));
+    rowHolder.setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, (int) rows.size() * trackHeight));
     for (size_t i = 0; i < rows.size(); ++i)
-        rows[i]->setBounds (0, (int) i * TrackRow::height, rowHolder.getWidth(), TrackRow::height);
+        rows[i]->setBounds (0, (int) i * trackHeight, rowHolder.getWidth(), trackHeight);
 
     viewChanged();
 }

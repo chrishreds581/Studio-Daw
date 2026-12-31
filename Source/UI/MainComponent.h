@@ -78,7 +78,7 @@ private:
     double getRate() const;
     double getPlayheadSeconds() const { return (double) engine.getPosition() / getRate(); }
     static juce::File makeUntitledFile();
-    static constexpr int toolbarHeight = 40, transportHeight = 58, consoleHeight = 314;
+    static constexpr int toolbarHeight = 40, transportHeight = 58, normalConsoleHeight = 314;
 
     juce::PropertiesFile& settings;
     AudioEngine engine;
@@ -109,6 +109,9 @@ private:
     PianoRoll pianoRoll { session, engine.getMidiInput() };
     TakesEditor takesEditor { session, view, waveforms };
     Console console { pluginUi };
+    ResizeGrip consoleGrip { false };
+    int consoleHeight = normalConsoleHeight, trackHeight = TrackRow::shortest, consoleHeightAtStart = 0;
+    void setTrackHeight (int);
     MasteringView mastering { pluginUi, engine, monitor, settings };
     juce::Viewport viewport;
     juce::Component rowHolder;

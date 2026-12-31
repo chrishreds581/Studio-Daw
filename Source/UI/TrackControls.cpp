@@ -480,6 +480,7 @@ Console::Console (PluginUi& p) : pluginUi (p), session (p.session), masterRack (
 
 void Console::rebuild()
 {
+    grips.clear();
     strips.clear();
     int index = 0;
     for (auto& t : session.getData().tracks)
@@ -489,6 +490,17 @@ void Console::rebuild()
         holder.addAndMakeVisible (*strips.back());
     }
     std::stable_sort (strips.begin(), strips.end(), [] (auto& a, auto& b) { return a->getGroup() < b->getGroup(); });
+    for (size_t i = 0; i < strips.size(); ++i)
+    {
+        auto grip = std::make_unique<ResizeGrip> (true);
+        grip->setTooltip ("Drag to make the channels wider or narrower. Double-click for the normal width.");
+        grip->started = [this] { widthAtStart = getStripWidth(); };
+        // The edge of the nth strip moves n times as far as each strip grows.
+        grip->dragged = [this, n = (int) i + 1] (int distance) { chooseWidth (widthAtStart + distance / n); };
+        grip->reset = [this] { chooseWidth (0); };
+        holder.addAndMakeVisible (*grip);
+        grips.push_back (std::move (grip));
+    }
     resized();
 }
 
@@ -501,7 +513,42 @@ void Console::setLarge (bool l)
     repaint();
 }
 
-int Console::getStripWidth() const { return large ? look::current().stripWidth : 96; }
+int Console::getStripWidth() const
+{
+    if (const int chosen = large ? mixWidth : dockedWidth; chosen > 0)
+        return chosen;
+    return large ? look::current().stripWidth : 96;
+}
+
+void Console::chooseWidth (int width)
+{
+    (large ? mixWidth : dockedWidth) = width > 0 ? juce::jlimit (narrowest, widest, width) : 0;
+    layStripsOut();
+    repaint();
+    if (widthsChanged)
+        widthsChanged (dockedWidth, mixWidth);
+}
+
+void Console::setChosenWidths (int docked, int mix)
+{
+    dockedWidth = docked > 0 ? juce::jlimit (narrowest, widest, docked) : 0;
+    mixWidth = mix > 0 ? juce::jlimit (narrowest, widest, mix) : 0;
+    resized();
+}
+
+void Console::lookAndFeelChanged()
+{
+    // Choosing a width in the Look panel replaces one dragged earlier.
+    if (const int now = look::current().stripWidth; themeWidth != 0 && now != themeWidth && mixWidth != 0)
+    {
+        mixWidth = 0;
+        if (widthsChanged)
+            widthsChanged (dockedWidth, mixWidth);
+    }
+    themeWidth = look::current().stripWidth;
+    resized();
+    repaint();
+}
 
 void Console::refresh (const juce::StringArray& inputs, bool recording)
 {
@@ -568,7 +615,6 @@ void Console::paint (juce::Graphics& g)
 void Console::resized()
 {
     auto r = getLocalBounds().reduced (woodWidth(), 0);
-    const int stripWidth = getStripWidth();
     auto m = r.removeFromRight (masterWidth).withTrimmedBottom (24).withTrimmedTop (3).reduced (8, 10);
     r.removeFromRight (2);
     auto top = m.removeFromTop (20);
@@ -592,9 +638,19 @@ void Console::resized()
     master.setBounds (m);
 
     viewport.setBounds (r);
-    const int total = (int) strips.size() * stripWidth;
-    holder.setSize (juce::jmax (1, total), r.getHeight() - (total > r.getWidth() ? viewport.getScrollBarThickness() : 0));
+    layStripsOut();
+}
+
+void Console::layStripsOut()
+{
+    const int stripWidth = getStripWidth(), total = (int) strips.size() * stripWidth;
+    holder.setSize (juce::jmax (1, total + 4), viewport.getHeight() - (total + 4 > viewport.getWidth() ? viewport.getScrollBarThickness() : 0));
     for (size_t i = 0; i < strips.size(); ++i)
         strips[i]->setBounds ((int) i * stripWidth, 0, stripWidth, holder.getHeight());
+    for (size_t i = 0; i < grips.size(); ++i)
+    {
+        grips[i]->setBounds ((int) (i + 1) * stripWidth - 4, 0, 7, holder.getHeight() - 24);
+        grips[i]->toFront (false);
+    }
 }
 } // namespace sf
