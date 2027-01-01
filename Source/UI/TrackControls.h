@@ -17,6 +17,9 @@ public:
     /** Moves the controls along with their automation. Call regularly. */
     virtual void followAutomation();
     const juce::String& getTrackId() const { return id; }
+    /** Outlines the tracks that are selected. */
+    void paintOverChildren (juce::Graphics&) override;
+    bool isSelected() const { return pluginUi.selectedTracks.count (id) != 0; }
 
     ~TrackControls() override;
 
@@ -26,6 +29,9 @@ public:
     static void setUpWriteButton (juce::TextButton&, SessionController&, const juce::String& trackId);
 
 protected:
+    /** This track, or every selected track if this is one of them. */
+    std::vector<juce::String> together() const;
+    virtual juce::Rectangle<int> selectionArea() const { return getLocalBounds(); }
     void showMenu();
     /** Opens the menu for a right-click anywhere on the controls, including the name. Returns true if handled. */
     bool handledByMenu (const juce::MouseEvent&);

@@ -59,6 +59,9 @@ public:
     static constexpr int headerWidth = 288, shortest = 72, tallest = 240;
     /** Dragging the lower edge of any header changes the height of every track; double-click resets it. */
     std::function<void (int)> heightChosen;
+    /** A click on a header that selects, and a header being dragged to a new place (`dropped` on letting go). */
+    std::function<void (const juce::ModifierKeys&, bool released)> headerClicked;
+    std::function<void (int yInList, bool dropped)> headerDragged;
 
     TrackRow (PluginUi&, ArrangeEditor&, juce::String trackId, int index, const TimelineView&, WaveformCache&);
 
@@ -75,6 +78,7 @@ public:
 private:
     juce::Rectangle<int> laneBounds() const { return getLocalBounds().withTrimmedLeft (headerWidth); }
     static juce::Point<float> inLane (const juce::MouseEvent& e) { return e.position.translated (-(float) headerWidth, 0.0f); }
+    juce::Rectangle<int> selectionArea() const override { return getLocalBounds().removeFromLeft (headerWidth).withTrimmedBottom (1); }
     void paintClip (juce::Graphics&, const TrackData&, const ClipData&);
 
     // Drawing automation over the clips
@@ -88,7 +92,7 @@ private:
     void showLaneMenu();
 
     ArrangeEditor& editor;
-    bool editing = false;
+    bool editing = false, onHeader = false, reordering = false;
     bool onLowerEdge (const juce::MouseEvent& e) const { return e.eventComponent == this && e.x < headerWidth && e.y >= getHeight() - 7; }
     int heightAtStart = 0, edgesAbove = 0;          // while the edge is being dragged
 

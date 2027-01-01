@@ -30,6 +30,8 @@ public:
     void selectAll();
     void setSelection (edit::Selection s)         { selection = std::move (s); juce::NullCheckedInvocation::invoke (onChange); }
     const edit::Selection& getSelection() const   { return selection; }
+    /** The box being dragged over clips: across in lane pixels, down from the top of the first track. */
+    juce::Rectangle<float> getBox() const         { return box; }
     /** The selection's extent, or an inactive loop if nothing is selected. */
     Loop getSelectedRange() const;
 
@@ -57,6 +59,10 @@ private:
     edit::Selection selection;
     edit::Clipboard clipboard;
     int lastTrack = 0;
+    bool boxing = false;
+    juce::Point<float> boxStart;
+    juce::Rectangle<float> box;
+    edit::Selection boxKeeps;       // what was selected before, when adding with Shift or Cmd
 
     Hit grabbed;
     juce::Point<float> grabbedAt;

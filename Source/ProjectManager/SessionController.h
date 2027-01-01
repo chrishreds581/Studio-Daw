@@ -91,7 +91,11 @@ public:
     std::shared_ptr<PluginSlot> getInstrument (const juce::String& trackId) const;
     /** The instrument whose notes are being edited; it sounds live keys even when not armed. */
     void setPreviewTrack (const juce::String& trackId);
-    void removeTrack (const juce::String& id);
+    void removeTrack (const juce::String& id)                  { removeTracks ({ id }); }
+    /** Removes all of these in one undo step. */
+    void removeTracks (const std::set<juce::String>& ids);
+    /** Puts these tracks, in their present order, in front of the track now at `before` (or last). */
+    void moveTracks (const std::set<juce::String>& ids, int before);
     const TrackData* getTrack (const juce::String& id) const;
     /** Changes a track's settings (not its clips) and applies them to the engine. */
     void editTrack (const juce::String& id, const std::function<void (TrackData&)>&, const juce::String& undoName = {});

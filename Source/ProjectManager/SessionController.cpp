@@ -1,4 +1,5 @@
 #include "SessionController.h"
+#include "../Themes/Theme.h"
 #include "../Instruments/BuiltInInstruments.h"
 
 namespace sf
@@ -350,32 +351,63 @@ std::shared_ptr<PluginSlot> SessionController::getInstrument (const juce::String
     return it != instruments.end() ? it->second : nullptr;
 }
 
-void SessionController::removeTrack (const juce::String& id)
+void SessionController::removeTracks (const std::set<juce::String>& ids)
 {
-    if (isRecording() || findTrack (id) == nullptr || id == data.master.id)
+    std::vector<juce::String> found;
+    for (auto& id : ids)
+        if (id != data.master.id && findTrack (id) != nullptr)
+            found.push_back (id);
+    if (isRecording() || found.empty())
         return;
 
     capturePluginStates();                 // so undo brings the plugins back as they were
-    pushUndo ("Remove Track", {});
+    pushUndo (found.size() > 1 ? "Remove Tracks" : "Remove Track", {});
 
-    if (const auto it = plugins.find (id); it != plugins.end())
+    for (auto& id : found)
     {
-        for (auto& p : it->second)
-            retire (std::move (p));
-        plugins.erase (it);
+        if (const auto it = plugins.find (id); it != plugins.end())
+        {
+            for (auto& p : it->second)
+                retire (std::move (p));
+            plugins.erase (it);
+        }
+        if (const auto it = instruments.find (id); it != instruments.end())
+        {
+            retire (std::move (it->second));
+            instruments.erase (it);
+        }
+        data.tracks.erase (std::remove_if (data.tracks.begin(), data.tracks.end(), [&] (auto& t) { return t.id == id; }),
+                           data.tracks.end());
     }
-    if (const auto it = instruments.find (id); it != instruments.end())
-    {
-        retire (std::move (it->second));
-        instruments.erase (it);
-    }
-
-    data.tracks.erase (std::remove_if (data.tracks.begin(), data.tracks.end(), [&] (auto& t) { return t.id == id; }),
-                       data.tracks.end());
     mix::tidy (data);                      // whatever went to a removed bus goes to the master
     rebuildEngine();
     relocateIfPlaying();
     changed();
+}
+
+void SessionController::moveTracks (const std::set<juce::String>& ids, int before)
+{
+    const int count = (int) data.tracks.size();
+    std::vector<int> order;
+    const auto moving = [&] (int i) { return ids.count (data.tracks[(size_t) i].id) != 0; };
+    const int at = juce::jlimit (0, count, before);
+    for (int i = 0; i < at; ++i)     if (! moving (i)) order.push_back (i);
+    for (int i = 0; i < count; ++i)  if (moving (i))   order.push_back (i);
+    for (int i = at; i < count; ++i) if (! moving (i)) order.push_back (i);
+    if (std::is_sorted (order.begin(), order.end()))
+        return;                            // already there
+
+    edit ("Move Tracks", [&] (SessionData& d)
+    {
+        // A track without a chosen colour takes it from its place, so pin the colours before moving.
+        for (int i = 0; i < count; ++i)
+            if (d.tracks[(size_t) i].colour == 0)
+                d.tracks[(size_t) i].colour = colours::forTrack (i).getARGB();
+        std::vector<TrackData> sorted;
+        for (int i : order)
+            sorted.push_back (std::move (d.tracks[(size_t) i]));
+        d.tracks = std::move (sorted);
+    });
 }
 
 void SessionController::editTrack (const juce::String& id, const std::function<void (TrackData&)>& change, const juce::String& undoName)

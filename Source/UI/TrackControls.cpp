@@ -28,6 +28,24 @@ void TrackControls::connect (juce::Slider& s, SessionController& session, const 
     };
 }
 
+std::vector<juce::String> TrackControls::together() const
+{
+    if (! isSelected())
+        return { id };
+    return { pluginUi.selectedTracks.begin(), pluginUi.selectedTracks.end() };
+}
+
+void TrackControls::paintOverChildren (juce::Graphics& g)
+{
+    if (! isSelected())
+        return;
+    const auto area = selectionArea();
+    g.setColour (colours::accent.withAlpha (0.16f));
+    g.fillRect (area);
+    g.setColour (colours::accent);
+    g.drawRect (area, 2);
+}
+
 void TrackControls::setUpWriteButton (juce::TextButton& b, SessionController& session, const juce::String& id)
 {
     b.setClickingTogglesState (true);
@@ -52,21 +70,33 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
         b.setWantsKeyboardFocus (false);
         look::follow (b, juce::TextButton::buttonOnColourId, on);
         b.setTooltip (tip);
-        b.onClick = [this, &b, member] { session.editTrack (id, [&] (TrackData& t) { t.*member = b.getToggleState(); }); };
+        b.onClick = [this, &b, member]
+        {
+            const bool down = b.getToggleState(), recordingInput = member == &TrackData::arm || member == &TrackData::monitor;
+            for (auto& other : together())
+                session.editTrack (other, [&] (TrackData& t) { if (! recordingInput || ! (t.isBus || t.isVca || t.isInstrument) || other == id) t.*member = down; });
+        };
         addAndMakeVisible (b);
     };
 
     toggle (mute,    [] { return colours::mute; },    "Mute", &TrackData::mute);
     mute.onClick = [this]
     {
-        const auto* t = session.getTrack (id);
-        if (t == nullptr) return;
         const float to = mute.getToggleState() ? 1.0f : 0.0f;
-        if (! t->writeAutomation)
-            return session.editTrack (id, [&] (TrackData& d) { d.mute = to > 0.5f; });
-        session.beginTouch (id, "mute");
-        session.setControl (id, "mute", to);
-        session.endTouch (id, "mute");
+        for (auto& other : together())
+        {
+            const auto* t = session.getTrack (other);
+            if (t == nullptr)
+                continue;
+            if (! t->writeAutomation)
+            {
+                session.editTrack (other, [&] (TrackData& d) { d.mute = to > 0.5f; });
+                continue;
+            }
+            session.beginTouch (other, "mute");
+            session.setControl (other, "mute", to);
+            session.endTouch (other, "mute");
+        }
     };
     setUpWriteButton (write, session, id);
     addChildComponent (write);
@@ -91,6 +121,16 @@ TrackControls::TrackControls (PluginUi& ui, juce::String trackId, int index, juc
     gain.setColour (juce::Slider::trackColourId, colour);
     gain.setTooltip ("Track level. Double-click for 0 dB; hold Ctrl/Cmd for fine control.");
     connect (gain, session, id, "gain");
+    // With several tracks selected, their faders move by the same amount as this one.
+    gain.onDragStart = [this] { for (auto& other : together()) session.beginTouch (other, "gain"); };
+    gain.onDragEnd = [this] { for (auto& other : together()) session.endTouch (other, "gain"); };
+    gain.onValueChange = [this]
+    {
+        const float now = (float) gain.getValue(), before = juce::jmax (-60.0f, session.getLiveValue (id, "gain"));
+        const auto level = [] (float db) { return db <= -60.0f ? -100.0f : juce::jmin (10.0f, db); };
+        for (auto& other : together())
+            session.setControl (other, "gain", level (other == id ? now : juce::jmax (-60.0f, session.getLiveValue (other, "gain")) + now - before));
+    };
 
     pan.setRange (-1.0, 1.0, 0.01);
     pan.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -184,7 +224,8 @@ TrackControls::~TrackControls()
 
 void TrackControls::setColourTo (juce::Colour c)
 {
-    session.editTrack (id, [c] (TrackData& t) { t.colour = c.withAlpha (1.0f).getARGB(); }, "Track Colour");
+    for (auto& other : together())
+        session.editTrack (other, [c] (TrackData& t) { t.colour = c.withAlpha (1.0f).getARGB(); }, "Track Colour");
 }
 
 void TrackControls::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -268,8 +309,10 @@ void TrackControls::showMenu()
     }
     m.addSeparator();
     // Removing the track deletes this component, so run it after the menu has unwound.
-    m.addItem ("Remove track (audio files are kept)", [&s = session, trackId = id]
-               { juce::MessageManager::callAsync ([&s, trackId] { s.removeTrack (trackId); }); });
+    const auto doomed = together();
+    const std::set<juce::String> ids (doomed.begin(), doomed.end());
+    m.addItem (ids.size() > 1 ? "Remove " + juce::String ((int) ids.size()) + " tracks (audio files are kept)" : juce::String ("Remove track (audio files are kept)"),
+               [&s = session, ids] { juce::MessageManager::callAsync ([&s, ids] { s.removeTracks (ids); }); });
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (name));
 }
 

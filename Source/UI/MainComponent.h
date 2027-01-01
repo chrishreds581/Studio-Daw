@@ -112,9 +112,46 @@ private:
     ResizeGrip consoleGrip { false };
     int consoleHeight = normalConsoleHeight, trackHeight = TrackRow::shortest, consoleHeightAtStart = 0;
     void setTrackHeight (int);
+    void clickTrack (const juce::String& id, const juce::ModifierKeys&, bool released);
+    void dragTracks (int yInList, bool dropped);
+    void selectTracks (std::set<juce::String>);
+    juce::String trackAnchor, trackClicked;
+    struct DropLine final : juce::Component
+    {
+        void paint (juce::Graphics& g) override { g.fillAll (colours::accent); }
+    };
+    DropLine dropLine;
     MasteringView mastering { pluginUi, engine, monitor, settings };
     juce::Viewport viewport;
-    juce::Component rowHolder;
+    /** The list of tracks. A box dragged from the empty space under them selects clips too. */
+    struct RowHolder final : juce::Component
+    {
+        RowHolder (ArrangeEditor& e, const int& h) : editor (e), rowHeight (h) {}
+        bool below (juce::Point<float> p) const { return p.x >= (float) TrackRow::headerWidth; }
+        static juce::Point<float> inLane (juce::Point<float> p) { return p.translated (-(float) TrackRow::headerWidth, 0.0f); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if ((dragging = below (e.position) && ! e.mods.isPopupMenu()))
+                editor.mouseDown (0, inLane (e.position), (float) rowHeight, e.mods, *this);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override { if (dragging) editor.mouseDrag (inLane (e.position), (float) rowHeight, e.mods); }
+        void mouseUp (const juce::MouseEvent&) override     { if (std::exchange (dragging, false)) editor.mouseUp(); }
+        void paint (juce::Graphics& g) override             // the part of the box that is below the tracks
+        {
+            if (const auto box = editor.getBox(); ! box.isEmpty())
+            {
+                const auto here = box.translated ((float) TrackRow::headerWidth, 0.0f);
+                g.setColour (colours::accent.withAlpha (0.18f));
+                g.fillRect (here);
+                g.setColour (colours::accent);
+                g.drawRect (here, 1.0f);
+            }
+        }
+        ArrangeEditor& editor;
+        const int& rowHeight;
+        bool dragging = false;
+    };
+    RowHolder rowHolder { editor, trackHeight };
     std::vector<std::unique_ptr<TrackRow>> rows;      // the master's comes last, when its automation is showing
     juce::ScrollBar scroll { false };
     juce::StringArray inputNames;

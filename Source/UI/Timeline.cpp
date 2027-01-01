@@ -366,6 +366,15 @@ void TrackRow::paint (juce::Graphics& g)
                 for (auto& c : shown.clips)
                     paintClip (g, *t, c);
 
+        if (const auto box = editor.getBox(); ! box.isEmpty())
+        {
+            const auto here = box.translated ((float) headerWidth, -(float) ((number - 1) * getHeight()));
+            g.setColour (colours::accent.withAlpha (0.18f));
+            g.fillRect (here);
+            g.setColour (colours::accent);
+            g.drawRect (here, 1.0f);
+        }
+
         if (auto take = session.getTake (id); take != nullptr && take->getStartPosition() >= 0)
         {
             const auto peaks = take->copyPeaks();
@@ -438,6 +447,7 @@ void TrackRow::resized()
 void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
     heightAtStart = 0;
+    onHeader = reordering = false;
     if (onLowerEdge (e) && ! e.mods.isPopupMenu())
     {
         heightAtStart = getHeight();
@@ -446,6 +456,12 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
     }
     if (e.eventComponent != this || e.x < headerWidth)
     {
+        // The header's own space and the name select the track; its buttons don't.
+        if ((e.eventComponent == this || e.eventComponent == &name) && id != "master" && headerClicked)
+        {
+            onHeader = ! e.mods.isPopupMenu();
+            headerClicked (e.mods, false);
+        }
         if (! handledByMenu (e) && e.x < 26 && id != "master")        // the coloured number tab
             showMenu();
         return;
@@ -454,6 +470,12 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
     if (shownLane().isNotEmpty())
         return automationMouseDown (e);
 
+    if (! pluginUi.selectedTracks.empty())
+    {
+        pluginUi.selectedTracks.clear();
+        if (auto* list = getParentComponent())
+            list->repaint();
+    }
     editing = true;
     editor.mouseDown (number - 1, inLane (e), (float) getHeight(), e.mods, *this);
 }
@@ -466,16 +488,30 @@ void TrackRow::mouseDrag (const juce::MouseEvent& e)
             heightChosen (heightAtStart + (e.getScreenPosition().y - e.getMouseDownScreenPosition().y) / edgesAbove);
         return;
     }
+    if (onHeader && headerDragged && (reordering || std::abs (e.getDistanceFromDragStartY()) > 8))
+    {
+        reordering = true;
+        headerDragged (e.getEventRelativeTo (getParentComponent()).y, false);
+        return;
+    }
     if (held >= 0)
         automationMouseDrag (e);
     else if (editing)
         editor.mouseDrag (inLane (e), (float) getHeight(), e.mods);
 }
 
-void TrackRow::mouseUp (const juce::MouseEvent&)
+void TrackRow::mouseUp (const juce::MouseEvent& e)
 {
     if (std::exchange (heightAtStart, 0) > 0)
         return;
+    if (std::exchange (onHeader, false))
+    {
+        if (std::exchange (reordering, false))
+            headerDragged (e.getEventRelativeTo (getParentComponent()).y, true);     // may replace this row
+        else if (headerClicked)
+            headerClicked (e.mods, true);
+        return;
+    }
     if (std::exchange (editing, false))
         editor.mouseUp();
     if (std::exchange (held, -1) >= 0)

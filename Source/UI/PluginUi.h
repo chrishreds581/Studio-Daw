@@ -30,6 +30,9 @@ public:
     SessionController& session;
     PluginHost& host;
 
+    /** Tracks picked by their names, which are edited together. */
+    std::set<juce::String> selectedTracks;
+
     enum class Purpose { effect, newInstrument, changeInstrument };
 
 private:

@@ -57,9 +57,14 @@ void ArrangeEditor::mouseDown (int track, juce::Point<float> p, float rowHeight,
     pending = nullptr;
     grabbed = hitTest (track, p, rowHeight);
     grabbedAt = p;
+    boxing = false;
+    box = {};
 
     if (grabbed.zone == Zone::none)
     {
+        boxing = ! mods.isPopupMenu();
+        boxStart = { p.x, (float) track * rowHeight + p.y };
+        boxKeeps = mods.isShiftDown() || mods.isCommandDown() ? selection : edit::Selection();
         if (! mods.isShiftDown() && ! mods.isCommandDown())
             setSelection ({});
         if (mods.isPopupMenu())
@@ -119,6 +124,19 @@ std::function<void (SessionData&)> ArrangeEditor::currentDrag (juce::Point<float
 
 void ArrangeEditor::mouseDrag (juce::Point<float> p, float rowHeight, const juce::ModifierKeys& mods)
 {
+    if (grabbed.zone == Zone::none && boxing)
+    {
+        const juce::Point<float> to (p.x, (float) lastTrack * rowHeight + p.y);
+        if (box.isEmpty() && to.getDistanceFrom (boxStart) < 4.0f)
+            return;
+        box = { boxStart, to };
+        auto chosen = boxKeeps;
+        for (size_t i = 0; i < tracks().size(); ++i)
+            for (auto& c : tracks()[i].clips)
+                if (bounds (c, rowHeight).translated (0.0f, (float) i * rowHeight).intersects (box))
+                    chosen.insert (c.id);
+        return setSelection (std::move (chosen));
+    }
     if (grabbed.zone == Zone::none || session.isRecording() || (preview == nullptr && p.getDistanceFrom (grabbedAt) < 4.0f))
         return;
 
@@ -141,6 +159,8 @@ void ArrangeEditor::mouseUp()
     }
     preview.reset();
     grabbed = {};
+    boxing = false;
+    box = {};
     juce::NullCheckedInvocation::invoke (onChange);
 }
 

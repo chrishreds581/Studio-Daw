@@ -1003,6 +1003,15 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == K ('t'))                                            { showTuner(); return true; }
     if (k == K ('l'))                                            { toggleLoop(); return true; }
     if (k == K ('c'))                                            { session.setMetronome (! session.getData().metronome); return true; }
+    if (! pluginUi.selectedTracks.empty())
+    {
+        if (k == K (K::escapeKey))                               { selectTracks ({}); return true; }
+        if (page != Page::master && editor.getSelection().empty() && (k == K (K::deleteKey) || k == K (K::backspaceKey)))
+        {
+            session.removeTracks (std::set<juce::String> (pluginUi.selectedTracks));
+            return true;
+        }
+    }
     if (page == Page::arrange && editor.keyPressed (k, engine.getPosition())) return true;
 
     return false;
@@ -1136,9 +1145,78 @@ void MainComponent::refreshRows()
     emptyLabel.setVisible (rows.empty() && page == Page::arrange);
 }
 
+void MainComponent::selectTracks (std::set<juce::String> chosen)
+{
+    pluginUi.selectedTracks = std::move (chosen);
+    for (auto& r : rows)
+        r->repaint();
+    console.repaint();
+}
+
+void MainComponent::clickTrack (const juce::String& id, const juce::ModifierKeys& mods, bool released)
+{
+    auto chosen = pluginUi.selectedTracks;
+    if (released)
+    {
+        // A plain click on one of several, without dragging them, picks just that one.
+        if (trackClicked == id)
+            selectTracks ({ id });
+        trackClicked.clear();
+        return;
+    }
+
+    trackClicked.clear();
+    editor.setSelection ({});          // tracks or clips, not both, so Delete is never a surprise
+    const auto& tracks = session.getData().tracks;
+    const int from = mix::indexOf (session.getData(), trackAnchor), to = mix::indexOf (session.getData(), id);
+    if (mods.isShiftDown() && from >= 0 && to >= 0)
+    {
+        chosen.clear();
+        for (int i = juce::jmin (from, to); i <= juce::jmax (from, to); ++i)
+            chosen.insert (tracks[(size_t) i].id);
+        return selectTracks (std::move (chosen));
+    }
+
+    trackAnchor = id;
+    if (mods.isCommandDown())
+    {
+        if (chosen.erase (id) == 0)
+            chosen.insert (id);
+    }
+    else if (chosen.count (id) == 0)
+        chosen = { id };
+    else if (! mods.isPopupMenu())
+        trackClicked = id;
+    selectTracks (std::move (chosen));
+}
+
+void MainComponent::dragTracks (int y, bool dropped)
+{
+    const int count = (int) session.getData().tracks.size();
+    const int before = juce::jlimit (0, count, (y + trackHeight / 2) / trackHeight);
+    trackClicked.clear();
+    if (! dropped)
+    {
+        dropLine.setBounds (0, juce::jmax (0, before * trackHeight - 2), rowHolder.getWidth(), 4);
+        rowHolder.addAndMakeVisible (dropLine);
+        dropLine.toFront (false);
+        return;
+    }
+    rowHolder.removeChildComponent (&dropLine);
+    // Moving rebuilds the rows, including the one the mouse is on, so let its event finish first.
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), ids = pluginUi.selectedTracks, before]
+    {
+        if (safe != nullptr)
+            safe->session.moveTracks (ids, before);
+    });
+}
+
 void MainComponent::rebuildRows()
 {
     rows.clear();
+    // Tracks that have gone are no longer selected.
+    for (auto it = pluginUi.selectedTracks.begin(); it != pluginUi.selectedTracks.end();)
+        it = session.getTrack (*it) != nullptr ? std::next (it) : pluginUi.selectedTracks.erase (it);
     auto channels = session.getData().tracks;
     if (session.getData().master.shownLane.isNotEmpty())
         channels.push_back (session.getData().master);
@@ -1146,6 +1224,8 @@ void MainComponent::rebuildRows()
     {
         auto row = std::make_unique<TrackRow> (pluginUi, editor, t.id, (int) rows.size(), view, waveforms);
         row->heightChosen = [this] (int height) { setTrackHeight (height); };
+        row->headerClicked = [this, id = t.id] (const juce::ModifierKeys& mods, bool released) { clickTrack (id, mods, released); };
+        row->headerDragged = [this] (int y, bool dropped) { dragTracks (y, dropped); };
         rowHolder.addAndMakeVisible (*row);
         rows.push_back (std::move (row));
     }
@@ -1409,7 +1489,7 @@ void MainComponent::resized()
     ruler.setBounds (strip.withWidth (viewport.getMaximumVisibleWidth() - TrackRow::headerWidth));
     emptyLabel.setBounds (r);
 
-    rowHolder.setSize (viewport.getMaximumVisibleWidth(), juce::jmax (1, (int) rows.size() * trackHeight));
+    rowHolder.setSize (viewport.getMaximumVisibleWidth(), juce::jmax (viewport.getMaximumVisibleHeight(), (int) rows.size() * trackHeight));
     for (size_t i = 0; i < rows.size(); ++i)
         rows[i]->setBounds (0, (int) i * trackHeight, rowHolder.getWidth(), trackHeight);
 

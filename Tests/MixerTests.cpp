@@ -10,8 +10,32 @@ class MixerTests final : public juce::UnitTest
 public:
     MixerTests() : UnitTest ("Mixer", "Mixer") {}
 
+    void testMovingAndRemovingTracks()
+    {
+        beginTest ("Several tracks move and are removed together, in one undo step");
+        Rig rig;
+        for (int i = 0; i < 4; ++i)
+            rig.session.addTrack();
+        const auto ids = [&]
+        {
+            juce::StringArray a;
+            for (auto& t : rig.session.getData().tracks) a.add (t.id);
+            return a;
+        };
+        const auto first = ids();
+        rig.session.moveTracks ({ first[0], first[2] }, 4);
+        expect (ids() == juce::StringArray (first[1], first[3], first[0], first[2]));
+        rig.session.moveTracks ({ first[0], first[2] }, 0);
+        expect (ids() == juce::StringArray (first[0], first[2], first[1], first[3]));
+        rig.session.removeTracks ({ first[2], first[3] });
+        expect (ids() == juce::StringArray (first[0], first[1]));
+        rig.session.undo();
+        expectEquals (ids().size(), 4);
+    }
+
     void runTest() override
     {
+        testMovingAndRemovingTracks();
         testRouting();
         testSends();
         testSolo();
