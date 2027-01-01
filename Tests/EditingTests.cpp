@@ -569,6 +569,17 @@ private:
             expectEquals (clip.notes[i].velocity, c.notes[i].velocity);
         }
         expect (rig.session.importMidiFile (folder.getChildFile ("tone.wav"), 0).failed());
+
+        beginTest ("A MIDI file dropped on an instrument track goes onto that track");
+        const auto id = rig.session.getData().tracks.at (0).id;
+        expect (rig.session.importMidiFile (f, 192000, id).wasOk());
+        expectEquals ((int) rig.session.getData().tracks.size(), 1);
+        const auto& clips = rig.session.getData().tracks.at (0).clips;
+        expectEquals ((int) clips.size(), 2);
+        expectEquals (clips.back().start, (int64) 192000);
+        expectEquals ((int) clips.back().notes.size(), 3);
+        rig.session.undo();
+        expectEquals ((int) rig.session.getData().tracks.at (0).clips.size(), 1);
     }
 
     void testExport()

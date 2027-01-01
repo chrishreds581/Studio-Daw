@@ -77,7 +77,9 @@ public:
     /** Swaps clips to files made by prepareStretch(), as one step with whatever `also` does. */
     void applyStretches (const std::vector<StretchResult>&, const juce::String& undoName, const std::function<void (SessionData&)>& also = {});
     /** Adds an instrument track for each part of a .mid file. */
-    juce::Result importMidiFile (const juce::File&, juce::int64 position);
+    /** With the id of an instrument track, everything in the file goes onto that track as one clip. Otherwise each
+        part of the file gets a new instrument track. */
+    juce::Result importMidiFile (const juce::File&, juce::int64 position, const juce::String& trackId = {});
     static juce::Result exportMidiFile (const ClipData&, const TempoMap&, const juce::File&);
 
     // Tracks -----------------------------------------------------------------

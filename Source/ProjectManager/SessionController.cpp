@@ -601,7 +601,7 @@ void SessionController::applyStretches (const std::vector<StretchResult>& result
     });
 }
 
-juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64 position)
+juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64 position, const juce::String& trackId)
 {
     juce::FileInputStream stream (f);
     juce::MidiFile midi;
@@ -611,6 +611,11 @@ juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64
     const double ticks = midi.getTimeFormat();
     const auto synth = getBuiltInInstruments();
     int added = 0;
+
+    const auto* destination = getTrack (trackId);
+    const bool onto = destination != nullptr && destination->isInstrument;
+    ClipData together;                  // every part of the file, when it all goes onto one track
+    double togetherEnd = 0.0;
 
     for (int t = 0; t < midi.getNumTracks(); ++t)
     {
@@ -636,6 +641,13 @@ juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64
         if (clip.notes.empty())
             continue;
 
+        if (onto)
+        {
+            together.notes.insert (together.notes.end(), clip.notes.begin(), clip.notes.end());
+            togetherEnd = juce::jmax (togetherEnd, end);
+            continue;
+        }
+
         juce::String id;
         if (auto r = addInstrumentTrack (synth[drums ? 2 : 0], id); r.failed())
             return r;
@@ -652,6 +664,22 @@ juce::Result SessionController::importMidiFile (const juce::File& f, juce::int64
         track->name = clip.name;
         track->arm = false;
         track->clips.push_back (std::move (clip));
+        data.assignIds();
+        rebuildEngine();
+        ++added;
+    }
+
+    if (onto && ! together.notes.empty())
+    {
+        std::stable_sort (together.notes.begin(), together.notes.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+        const auto grid = getGrid();
+        together.start = position;
+        together.name = f.getFileNameWithoutExtension();
+        together.length = (juce::int64) std::llround (grid.map.nextBar (grid.map.toSample (grid.map.toQuarter ((double) position) + togetherEnd))) - position;
+        if (data.sampleRate <= 0.0)
+            data.sampleRate = grid.rate;
+        pushUndo ("Import MIDI", {});
+        findTrack (trackId)->clips.push_back (std::move (together));
         data.assignIds();
         rebuildEngine();
         ++added;

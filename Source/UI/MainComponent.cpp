@@ -795,8 +795,16 @@ void MainComponent::importFiles (const juce::Array<juce::File>& files, const juc
     juce::Array<juce::File> audio;
     for (auto& f : files)
     {
-        if (f.hasFileExtension ("mid;midi")) report (session.importMidiFile (f, position));
-        else                                 audio.add (f);
+        if (! f.hasFileExtension ("mid;midi"))
+        {
+            audio.add (f);
+            continue;
+        }
+        const auto result = session.importMidiFile (f, position, trackId);
+        report (result);
+        // Several files dropped on one instrument track follow one another.
+        if (const auto* t = session.getTrack (trackId); result.wasOk() && t != nullptr && t->isInstrument && ! t->clips.empty())
+            position = t->clips.back().getEnd();
     }
     if (audio.isEmpty())
         return;
@@ -829,10 +837,11 @@ void MainComponent::filesDropped (const juce::StringArray& names, int x, int y)
     juce::String track;
     juce::int64 position = engine.getPosition();
     const auto inRows = rowHolder.getLocalPoint (this, juce::Point<int> (x, y));
-    if (page == Page::arrange && viewport.getBounds().contains (x, y) && inRows.x >= TrackRow::headerWidth)
+    if (page == Page::arrange && viewport.getBounds().contains (x, y))
     {
         const auto grid = session.getGrid();
-        position = grid.snap ((juce::int64) (juce::jmax (0.0, view.toSeconds ((float) (inRows.x - TrackRow::headerWidth))) * grid.rate));
+        if (inRows.x >= TrackRow::headerWidth)          // on a track's name panel, the playhead stays
+            position = grid.snap ((juce::int64) (juce::jmax (0.0, view.toSeconds ((float) (inRows.x - TrackRow::headerWidth))) * grid.rate));
         if (const int row = inRows.y / trackHeight; juce::isPositiveAndBelow (row, (int) rows.size()))
             track = rows[(size_t) row]->getTrackId();
     }
