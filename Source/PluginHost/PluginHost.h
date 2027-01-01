@@ -4,7 +4,7 @@
 
 namespace sf
 {
-/** Finds the VST3 effects on this computer and loads them.
+/** Finds the VST3 plugins (and on a Mac the Audio Units) on this computer and loads them.
 
     Each plugin file is inspected in a separate process, so one that crashes or hangs while being scanned is
     listed as failed instead of taking the app down. A plugin that crashes the app while loading is remembered

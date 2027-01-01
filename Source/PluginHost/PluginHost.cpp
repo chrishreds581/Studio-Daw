@@ -12,6 +12,18 @@ static juce::AudioPluginFormat* findVST3 (const juce::AudioPluginFormatManager& 
     return nullptr;
 }
 
+// A plugin installed as both is listed once, as the VST3.
+static bool hasVST3Twin (const juce::Array<juce::PluginDescription>& all, const juce::PluginDescription& d)
+{
+    if (d.pluginFormatName != "AudioUnit")
+        return false;
+    return std::any_of (all.begin(), all.end(), [&d] (const juce::PluginDescription& other)
+    {
+        return other.pluginFormatName == "VST3" && other.isInstrument == d.isInstrument
+                && other.name.equalsIgnoreCase (d.name) && other.manufacturerName.equalsIgnoreCase (d.manufacturerName);
+    });
+}
+
 PluginHost::PluginHost (const juce::File& folder)
     : juce::Thread ("Plugin scan"),
       listFile (folder.getChildFile ("Plugins.xml")), loadingMarker (folder.getChildFile (".loading-plugin"))
@@ -100,37 +112,43 @@ void PluginHost::retryFailed()
 
 void PluginHost::run()
 {
-    auto* format = findVST3 (formats);
-    if (format == nullptr)
-        return;
+    // Every installed plugin: VST3 files first, then (on a Mac) the Audio Units the system knows about.
+    std::vector<std::pair<juce::AudioPluginFormat*, juce::String>> files;
+    for (const auto* kind : { "VST3", "AudioUnit" })
+        for (auto* f : formats.getFormats())
+            if (f->getName() == kind)
+                for (auto& id : f->searchPathsForPlugins (scanPaths, true, false))
+                    files.emplace_back (f, id);
 
     const auto scanner = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
-    const auto files = format->searchPathsForPlugins (scanPaths, true, false);
 
     // Forget plugins that have been uninstalled.
     for (auto& d : known.getTypes())
-        if (! format->doesPluginStillExist (d))
-            known.removeType (d);
+        for (auto* f : formats.getFormats())
+            if (f->getName() == d.pluginFormatName && ! f->doesPluginStillExist (d))
+                known.removeType (d);
 
-    for (int i = 0; i < files.size() && ! threadShouldExit(); ++i)
+    for (size_t i = 0; i < files.size() && ! threadShouldExit(); ++i)
     {
+        auto& format = *files[i].first;
+        const auto& file = files[i].second;
         progress = (float) i / (float) files.size();
         {
             const juce::ScopedLock l (nameLock);
-            scanningName = juce::File::createFileWithoutCheckingPath (files[i]).getFileNameWithoutExtension();
+            scanningName = format.getNameOfPluginFromIdentifier (file);
         }
 
-        if (known.getBlacklistedFiles().contains (files[i]) || (! scanEverything && known.isListingUpToDate (files[i], *format)))
+        if (known.getBlacklistedFiles().contains (file) || (! scanEverything && known.isListingUpToDate (file, format)))
             continue;
 
         juce::OwnedArray<juce::PluginDescription> found;
-        const bool ok = inspect (scanner, files[i], this, found);
+        const bool ok = inspect (scanner, file, this, found);
 
         if (threadShouldExit())
             break;
 
         if (! ok)
-            known.addToBlacklist (files[i]);
+            known.addToBlacklist (file);
         for (auto* d : found)
             known.addType (*d);
 
@@ -188,13 +206,16 @@ void PluginHost::runScannerIfRequested (const juce::StringArray& args)
     juce::addDefaultFormatsToManager (manager);
     juce::XmlElement xml ("FOUND");
 
-    if (auto* format = findVST3 (manager))
-    {
-        juce::OwnedArray<juce::PluginDescription> found;
-        format->findAllTypesForFile (found, args[i + 1].unquoted());
-        for (auto* d : found)
-            xml.addChildElement (d->createXml().release());
-    }
+    const auto plugin = args[i + 1].unquoted();
+    for (auto* format : manager.getFormats())
+        if (format->fileMightContainThisPluginType (plugin))
+        {
+            juce::OwnedArray<juce::PluginDescription> found;
+            format->findAllTypesForFile (found, plugin);
+            for (auto* d : found)
+                xml.addChildElement (d->createXml().release());
+            break;
+        }
 
     xml.writeTo (juce::File (args[i + 2].unquoted()));
     std::_Exit (0);                      // skip plugin clean-up code, a common place to hang
@@ -205,8 +226,9 @@ std::vector<juce::PluginDescription> PluginHost::getEffects() const
 {
     auto effects = getBuiltInEffects();
     const auto builtIn = (std::ptrdiff_t) effects.size();
-    for (auto& d : known.getTypes())
-        if (! d.isInstrument && d.numInputChannels > 0)
+    const auto all = known.getTypes();
+    for (auto& d : all)
+        if (! d.isInstrument && d.numInputChannels > 0 && ! hasVST3Twin (all, d))
             effects.push_back (d);
 
     std::sort (effects.begin() + builtIn, effects.end(), [] (auto& a, auto& b)
@@ -221,8 +243,9 @@ std::vector<juce::PluginDescription> PluginHost::getInstruments() const
 {
     auto result = getBuiltInInstruments();
     const auto builtIn = (std::ptrdiff_t) result.size();
-    for (auto d : known.getTypes())
-        if (d.isInstrument || d.numInputChannels == 0)
+    const auto all = known.getTypes();
+    for (auto d : all)
+        if ((d.isInstrument || d.numInputChannels == 0) && ! hasVST3Twin (all, d))
         {
             d.isInstrument = true;
             result.push_back (d);

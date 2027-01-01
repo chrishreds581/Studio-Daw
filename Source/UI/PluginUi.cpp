@@ -276,6 +276,9 @@ private:
         const auto folders = host.getFolders();
         for (int i = 0; i < folders.getNumPaths(); ++i)
             text << "  " << folders[i].getFullPathName() << "\n";
+       #if JUCE_MAC
+        text << "  Plus the Audio Units installed on this Mac.\n";
+       #endif
         if (! failed.isEmpty())
             text << "\nSwitched off because they crashed, froze or couldn't be opened:\n  " << failed.joinIntoString ("\n  ") << "\n";
         if (text != shown)

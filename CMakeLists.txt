@@ -96,7 +96,7 @@ endif()
 
 set(SF_DEFINITIONS
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_REPORT_APP_USAGE=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
-    JUCE_PLUGINHOST_VST3=1 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_JACK=0
+    JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}> JUCE_USE_MP3AUDIOFORMAT=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_JACK=0
     JUCE_ASIO=$<AND:$<BOOL:${WIN32}>,$<BOOL:${SF_ENABLE_ASIO}>>)
 
 set(SF_CORE_SOURCES
@@ -133,6 +133,12 @@ set(SF_CORE_SOURCES
     Source/ProjectManager/Session.cpp
     Source/ProjectManager/SessionController.cpp)
 
+# What JUCE needs to load Audio Units.
+set(SF_HOST_LIBRARIES "")
+if(APPLE)
+    set(SF_HOST_LIBRARIES "-framework CoreAudioKit" "-framework AudioUnit")
+endif()
+
 # --- Application -------------------------------------------------------------
 juce_add_gui_app(StudioForgePro
     PRODUCT_NAME "581"
@@ -168,7 +174,7 @@ target_sources(StudioForgePro PRIVATE ${SF_CORE_SOURCES}
 target_compile_definitions(StudioForgePro PRIVATE ${SF_DEFINITIONS}
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StudioForgePro,JUCE_VERSION>")
 target_link_libraries(StudioForgePro
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch sf_nam
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch sf_nam ${SF_HOST_LIBRARIES}
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # In Xcode, offer the app itself, at full speed, instead of a list of every internal target.
@@ -221,7 +227,7 @@ juce_add_console_app(StudioForgeTests PRODUCT_NAME "StudioForgeTests")
 target_sources(StudioForgeTests PRIVATE ${SF_CORE_SOURCES} Tests/Milestone1Tests.cpp Tests/PluginTests.cpp Tests/EditingTests.cpp Tests/MixerTests.cpp Tests/MasteringTests.cpp Tests/ThemeTests.cpp Tests/PerformanceTests.cpp Tests/CompingTests.cpp Tests/TempoTests.cpp Tests/StretchTests.cpp Tests/GuitarTests.cpp Tests/AmpsTests.cpp ${SF_AMPS_SOURCES} Source/UI/TunerWindow.cpp Source/Themes/Theme.cpp Source/Themes/StudioLookAndFeel.cpp)
 target_compile_definitions(StudioForgeTests PRIVATE ${SF_DEFINITIONS} SF_AMPS_IN_TESTS=1 SF_NAM_EXAMPLES="${namcore_SOURCE_DIR}/example_models")
 target_link_libraries(StudioForgeTests
-    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch sf_nam
+    PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp sf_lame sf_stretch sf_nam ${SF_HOST_LIBRARIES}
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
