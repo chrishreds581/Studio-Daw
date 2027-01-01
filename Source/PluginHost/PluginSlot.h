@@ -21,8 +21,8 @@ public:
     ~PluginSlot() override;
 
     /** Must not run while process() might. */
-    void prepare (double sampleRate);
     double getPreparedRate() const noexcept { return preparedRate; }
+    void prepare (double sampleRate);
 
     /** Real-time safe apart from whatever the plugin itself does. n <= maxBlock. */
     void process (float* left, float* right, int n, const juce::MidiBuffer* events = nullptr) noexcept;

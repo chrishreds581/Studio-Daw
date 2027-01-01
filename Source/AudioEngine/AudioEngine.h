@@ -137,6 +137,10 @@ public:
     juce::AudioPlayHead& getPlayHead() noexcept    { return playHead; }
 
     // Offline use --------------------------------------------------------------
+    /** While suspended the device plays silence and no track or plugin is touched, so that an export can borrow
+        the loaded instruments. Returns once the audio thread has let go of them. */
+    void setSuspended (bool);
+    bool isSuspended() const noexcept              { return suspended.load(); }
     /** Runs without a device: afterwards the caller plays the part of the audio thread through the callback. */
     void prepareOffline (double sampleRate);
     /** True once play() can begin without waiting for the disk. */
@@ -193,6 +197,7 @@ private:
 
     class DiskThread;
 
+    std::atomic<bool> suspended { false }, inCallback { false };
     bool send (Command) noexcept;
     void handleCommands (int numCommands) noexcept;
     void swapPlan() noexcept;

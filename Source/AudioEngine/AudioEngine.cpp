@@ -403,6 +403,17 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 {
     const juce::ScopedNoDenormals noDenormals;
 
+    inCallback.store (true);
+    const juce::ScopeGuard done { [this] { inCallback.store (false); } };
+    if (suspended.load())
+    {
+        for (int ch = 0; ch < numOut; ++ch)
+            if (out[ch] != nullptr)
+                juce::FloatVectorOperations::clear (out[ch], numSamples);
+        callbackCount.fetch_add (1, std::memory_order_relaxed);
+        return;
+    }
+
     // A plan is always published before the command that relies on it. Counting the commands first, then
     // taking the plan, then acting guarantees that every command sees the plan (and takes) it was sent with.
     const int numCommands = commandFifo.getNumReady();
@@ -430,6 +441,13 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     callbackTime = juce::Time::getMillisecondCounterHiRes() * 0.001;
 
     callbackCount.fetch_add (1, std::memory_order_relaxed);
+}
+
+void AudioEngine::setSuspended (bool shouldSuspend)
+{
+    suspended.store (shouldSuspend);
+    while (shouldSuspend && inCallback.load())
+        juce::Thread::sleep (1);
 }
 
 void AudioEngine::addClicks (int n) noexcept

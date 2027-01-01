@@ -596,7 +596,18 @@ private:
         while (rig.engine.getPosition() < 96000) rig.block (256);
         const auto dest = rig.session.getAudioFolder().getChildFile ("mix.wav");
         dest.getParentDirectory().createDirectory();
-        expect (rig.session.makeExportJob (dest, 32) (nullptr).wasOk());
+        std::shared_ptr<PluginSlot> loaded;
+        for (auto& t : rig.session.getData().tracks)
+            if (t.isInstrument)
+                loaded = rig.session.getInstrument (t.id);
+        expect (loaded != nullptr);
+        {
+            const auto job = rig.session.makeExportJob (dest, 32);
+            // The export plays the instrument that is already loaded, told that this isn't live.
+            expect (rig.engine.isSuspended() && loaded->getPlugin().isNonRealtime());
+            expect (job (nullptr).wasOk());
+        }
+        expect (! rig.engine.isSuspended() && ! loaded->getPlugin().isNonRealtime());
         const auto mix = rig.readFile ("mix.wav");
         double playedPower = 0, mixPower = 0;
         for (int i = 0; i < 90000; ++i)

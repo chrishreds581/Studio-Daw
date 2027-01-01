@@ -1334,6 +1334,23 @@ SessionController::ExportJob SessionController::makeExportJob (const ExportReque
         LiveMix mix;
         LiveMix::Runtimes runtimes;
         double tail = 0.0;
+
+        // The instruments that are loaded and playing, borrowed for the length of the export.
+        struct Borrowed { std::shared_ptr<PluginSlot> slot; double rate; };
+        std::vector<Borrowed> borrowed;
+        AudioEngine* live = nullptr;
+
+        ~Studio()
+        {
+            for (auto& b : borrowed)
+            {
+                b.slot->getPlugin().setNonRealtime (false);
+                b.slot->prepare (b.rate);
+                b.slot->getPlugin().setPlayHead (&live->getPlayHead());
+            }
+            if (live != nullptr)
+                live->setSuspended (false);
+        }
     };
     auto studio = std::make_shared<Studio>();
     const auto rate = data.sampleRate;
@@ -1352,8 +1369,27 @@ SessionController::ExportJob SessionController::makeExportJob (const ExportReque
         }
         auto& p = slot->getPlugin();
         p.setNonRealtime (true);
+        slot->prepare (rate);           // a plugin hears that this is an export when it is prepared
         p.setPlayHead (&studio->engine.getPlayHead());
         if (const auto seconds = p.getTailLengthSeconds(); seconds > 0.0 && ! i.bypassed)
+            tail = juce::jmax (tail, juce::jmin (10.0, seconds));
+        studio->slots[i.id] = std::move (slot);
+    };
+
+    // A second copy of a drum or sample library starts rendering before its sounds have loaded, and parts of
+    // the kit go missing. So the export plays the very instruments that are already loaded.
+    engine.stop();
+    engine.setSuspended (true);
+    studio->live = &engine;
+    const auto borrow = [&] (const InsertData& i, std::shared_ptr<PluginSlot> slot)
+    {
+        auto& p = slot->getPlugin();
+        studio->borrowed.push_back ({ slot, slot->getPreparedRate() });
+        p.setNonRealtime (true);
+        slot->prepare (rate);
+        p.reset();                      // no notes left ringing from playing the song
+        p.setPlayHead (&studio->engine.getPlayHead());
+        if (const auto seconds = p.getTailLengthSeconds(); seconds > 0.0)
             tail = juce::jmax (tail, juce::jmin (10.0, seconds));
         studio->slots[i.id] = std::move (slot);
     };
@@ -1368,7 +1404,7 @@ SessionController::ExportJob SessionController::makeExportJob (const ExportReque
                 copy (t->inserts[i]);
         if (t->isInstrument && getInstrument (t->id) != nullptr)
         {
-            copy (t->instrument);
+            borrow (t->instrument, getInstrument (t->id));
             tail = juce::jmax (tail, 2.0);          // room for the last notes to ring out
         }
     }
