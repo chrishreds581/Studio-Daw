@@ -24,6 +24,13 @@ static bool hasVST3Twin (const juce::Array<juce::PluginDescription>& all, const 
     });
 }
 
+// Plugins described by their moduleinfo.json aren't opened, so their channel counts are both zero: only
+// a plugin known to have outputs and no inputs can be judged an instrument from the counts.
+static bool isInstrumentPlugin (const juce::PluginDescription& d)
+{
+    return d.isInstrument || (d.numInputChannels == 0 && d.numOutputChannels > 0);
+}
+
 PluginHost::PluginHost (const juce::File& folder)
     : juce::Thread ("Plugin scan"),
       listFile (folder.getChildFile ("Plugins.xml")), loadingMarker (folder.getChildFile (".loading-plugin"))
@@ -228,7 +235,7 @@ std::vector<juce::PluginDescription> PluginHost::getEffects() const
     const auto builtIn = (std::ptrdiff_t) effects.size();
     const auto all = known.getTypes();
     for (auto& d : all)
-        if (! d.isInstrument && d.numInputChannels > 0 && ! hasVST3Twin (all, d))
+        if (! isInstrumentPlugin (d) && ! hasVST3Twin (all, d))
             effects.push_back (d);
 
     std::sort (effects.begin() + builtIn, effects.end(), [] (auto& a, auto& b)
@@ -245,7 +252,7 @@ std::vector<juce::PluginDescription> PluginHost::getInstruments() const
     const auto builtIn = (std::ptrdiff_t) result.size();
     const auto all = known.getTypes();
     for (auto d : all)
-        if ((d.isInstrument || d.numInputChannels == 0) && ! hasVST3Twin (all, d))
+        if (isInstrumentPlugin (d) && ! hasVST3Twin (all, d))
         {
             d.isInstrument = true;
             result.push_back (d);

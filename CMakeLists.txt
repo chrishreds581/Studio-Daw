@@ -237,6 +237,9 @@ if(UNIX AND NOT APPLE AND NOT SF_SANITIZER)
 endif()
 
 # Real VST3 plugins for the hosting tests: one with a known delay, one that dies while being scanned.
+# TestDelay carries a moduleinfo.json, as most plugins do; TestCrash can't, since writing one would run it.
+set(SF_MANIFEST_TestDelay TRUE)
+set(SF_MANIFEST_TestCrash FALSE)
 set(SF_CODE_TestDelay Sfdl)
 set(SF_CODE_TestCrash Sfcr)
 foreach(plugin TestDelay TestCrash)
@@ -248,7 +251,7 @@ foreach(plugin TestDelay TestCrash)
         PLUGIN_CODE ${SF_CODE_${plugin}}
         FORMATS VST3
         VST3_CATEGORIES Fx
-        VST3_AUTO_MANIFEST FALSE
+        VST3_AUTO_MANIFEST ${SF_MANIFEST_${plugin}}
         COPY_PLUGIN_AFTER_BUILD FALSE)
     target_sources(SF${plugin} PRIVATE Tests/Plugins/${plugin}.cpp)
     target_compile_definitions(SF${plugin} PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
